@@ -74,6 +74,7 @@ The suite runs 11 scenarios (18 Playwright tests per project):
 | **E10** Password auth      | ✅ Passing | Same library assertion as E1 but drives `login()` in `'password'` mode. Both projects run it.                                                                                                                                                                        |
 | **E11** About modal        | ✅ Passing | The update-check line fits on one line in each of its four variants — 4 tests                                                                                                                                                                                        |
 | **E12** DB migration       | ✅ Passing | A database written by v0.2.1, v0.3.0 or v0.7.2 (schemas in `support/old-schemas`) opens with every row intact and ends with the schema of a new install. Needs no Jellyfin data — 4 tests                                                                            |
+| **E14** Legacy ID3 tags    | ✅ Passing | Converts FLAC with v2.3 tags (`TYER`, no v1) and checks copied MP3s stay in sync on a second preview — 2 tests                                                                          |
 
 The dual-project matrix exercises **both** auth flows against both Jellyfin
 majors:
