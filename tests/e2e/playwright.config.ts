@@ -8,7 +8,9 @@ const SERVERS = [
 ];
 
 // Projects named on the command line (`--project=jellyfin-12.4`), if any.
-const selected = process.argv.filter((a) => a.startsWith('--project=')).map((a) => a.slice(10));
+const selected = process.argv.flatMap((a, i, all) =>
+  a.startsWith('--project=') ? [a.slice(10)] : a === '--project' && all[i + 1] ? [all[i + 1]] : [],
+);
 
 export default defineConfig({
   testDir: './specs',

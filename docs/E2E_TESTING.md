@@ -108,7 +108,7 @@ both work. History, for the record:
   Jellyfin 12.0 — that part was never the problem.
 - What actually remained was fixed afterwards:
   1. `rebuild.sh` hardcoded the moving `jellyfin/jellyfin:12.0-rc7` rc tag →
-     now pinned to the immutable `12.0-rc7.20260831-232051`.
+     now pinned to an immutable timestamped tag (the current pins are in the table above).
   2. `rebuild.sh` ran `docker cp` against the _live_ throwaway container, baking
      an inconsistent SQLite snapshot (uncheckpointed WAL) that crashed Jellyfin
      12's migration service on boot (exit 139). It now `docker stop`s the

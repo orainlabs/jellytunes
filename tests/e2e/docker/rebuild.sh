@@ -45,7 +45,19 @@ docker run -d --name "$BUILD_NAME" \
   -v "$MUSIC:/media/music:ro" \
   "$JELLYFIN_IMAGE" >/dev/null
 
-cleanup() { docker rm -f "$BUILD_NAME" >/dev/null 2>&1 || true; rm -rf "$DOCKER_DIR/provisioned-config" "$DOCKER_DIR/provisioned-cache"; }
+cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    # Show what the throwaway server saw before it is removed: without this a
+    # failed provisioning (for example in CI) leaves nothing to diagnose.
+    echo "==> Provisioning failed (exit $status). Throwaway container state:" >&2
+    docker logs --tail 150 "$BUILD_NAME" >&2 2>&1 || true
+    echo "==> /media/music as seen from inside the container:" >&2
+    docker exec "$BUILD_NAME" ls -laR /media/music >&2 2>&1 | head -40 || true
+  fi
+  docker rm -f "$BUILD_NAME" >/dev/null 2>&1 || true
+  rm -rf "$DOCKER_DIR/provisioned-config" "$DOCKER_DIR/provisioned-cache"
+}
 trap cleanup EXIT
 
 echo "==> Provisioning over HTTP"

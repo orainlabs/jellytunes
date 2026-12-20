@@ -16,7 +16,7 @@ export interface ServerConfig {
 
 const REBUILD_HINT =
   'Run: bash tests/e2e/docker/rebuild.sh\n' +
-  'Then: docker compose -f tests/e2e/docker-compose.10.11.11.yml up -d';
+  'Then: docker compose -f tests/e2e/docker-compose.12.4.yml up -d';
 
 const STARTUP_HINT = 'Run: docker compose -f tests/e2e/docker-compose.yml up -d';
 

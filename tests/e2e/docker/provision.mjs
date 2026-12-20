@@ -102,35 +102,45 @@ async function addLibrary(token) {
 
 async function waitForScan(token, userId) {
   // Wait for files to be registered
+  let tracksSeen = -1;
+  let registered = false;
   for (let i = 0; i < 180; i++) {
     const res = await req(`/Items?userId=${userId}&IncludeItemTypes=Audio&Recursive=true&Limit=0`, {
       token,
     });
-    if (res.TotalRecordCount >= LIB.trackCount) break;
+    tracksSeen = res.TotalRecordCount;
+    if (tracksSeen >= LIB.trackCount) {
+      registered = true;
+      break;
+    }
     await sleep(1000);
+  }
+  if (!registered) {
+    throw new Error(
+      `Library scan never registered the tracks: expected ${LIB.trackCount}, last count ${tracksSeen}`,
+    );
   }
 
   // Wait for metadata extraction (artists must be populated)
+  let artistsSeen = -1;
+  let trackHasArtists = false;
   for (let i = 0; i < 180; i++) {
     const artistRes = await req(`/Artists?userId=${userId}&Limit=0`, { token });
+    artistsSeen = artistRes.TotalRecordCount;
     if (artistRes.TotalRecordCount >= LIB.artists.length) {
       // Verify a sample track has extracted metadata (non-empty Artists array)
       const trackRes = await req(
         `/Items?userId=${userId}&IncludeItemTypes=Audio&Recursive=true&Limit=1`,
         { token },
       );
-      if (
-        trackRes.Items.length > 0 &&
-        trackRes.Items[0].Artists &&
-        trackRes.Items[0].Artists.length > 0
-      ) {
-        return;
-      }
+      trackHasArtists = (trackRes.Items[0]?.Artists?.length ?? 0) > 0;
+      if (trackHasArtists) return;
     }
     await sleep(1000);
   }
   throw new Error(
-    `Library metadata never extracted: expected ${LIB.artists.length} artists, got fewer`,
+    `Library metadata never extracted: expected ${LIB.artists.length} artists, last count ${artistsSeen}` +
+      ` (first track has artists: ${trackHasArtists})`,
   );
 }
 
