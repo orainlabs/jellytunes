@@ -23,21 +23,21 @@ const verifiedVersions = new Set<string>();
 
 export const test = base.extend<
   AppFixtures & {
-    jellyfinVersion: 'v11' | 'v12';
+    jellyfinVersion: string;
     jellyfinExpectedMajor: number;
     serverVersionGuard: void;
   }
 >({
   // Identifies which .server.<version>.json the fixtures should resolve.
   // Each project in playwright.config.ts overrides this via `use.jellyfinVersion`.
-  jellyfinVersion: ['v11', { option: true }],
-  jellyfinExpectedMajor: [10, { option: true }],
+  jellyfinVersion: ['12.4', { option: true }],
+  jellyfinExpectedMajor: [12, { option: true }],
 
   // Preflight: prove the server answering on this project's URL really is the
   // expected Jellyfin major before any test connects to it. globalSetup does
   // this too, but only for single-project runs — a multi-project run (plain
   // `pnpm test:e2e`) resolves no target and skips it, so without this fixture
-  // a misrouted .server.<version>.json would let v12 specs go green against v11.
+  // a misrouted .server.<version>.json would let 12.4 specs go green against 10.11.
   serverVersionGuard: [
     async ({ jellyfinVersion, jellyfinExpectedMajor }, use) => {
       if (!verifiedVersions.has(jellyfinVersion)) {
@@ -77,6 +77,8 @@ export const test = base.extend<
       args: [
         join(__dirname, '..', '..', '..', 'dist', 'main', 'index.js'),
         `--user-data-dir=${userDataDir}`,
+        // GitHub's Linux runners cannot set up Chromium's SUID sandbox.
+        ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : []),
       ],
       env: { ...process.env, NODE_ENV: 'test' },
     });

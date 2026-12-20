@@ -1,6 +1,6 @@
 # E2E Testing
 
-JellyTunes uses Playwright to drive the real Electron app against a containerised Jellyfin server. The suite runs locally on the developer's machine; CI does not run it yet.
+JellyTunes uses Playwright to drive the real Electron app against a containerised Jellyfin server. The suite runs on the developer's machine and in CI on Linux (see Where It Runs).
 
 ## Quick Start
 
@@ -11,8 +11,8 @@ generates ~46 MB of fixtures per version):
 ```bash
 pnpm install                           # runs electron-builder install-app-deps
                                        # (better-sqlite3 etc. against the Electron ABI)
-bash tests/e2e/docker/rebuild.sh v11   # jellytunes-e2e:1-v11 from jellyfin/jellyfin:10.10.3
-bash tests/e2e/docker/rebuild.sh v12   # jellytunes-e2e:1-v12 from jellyfin/jellyfin:12.0-rc7.20260831-232051
+bash tests/e2e/docker/rebuild.sh 10.11.11   # jellytunes-e2e:1-10.11.11 from jellyfin/jellyfin:10.11.11.20260606-153911
+bash tests/e2e/docker/rebuild.sh 12.4        # jellytunes-e2e:1-12.4 from jellyfin/jellyfin:12.4.20261026-211555
 ```
 
 If a run fails at `firstWindow()` / "Target page … has been closed", the native
@@ -21,40 +21,40 @@ addons were not rebuilt for this working copy — run `pnpm run postinstall`.
 **Every day:**
 
 ```bash
-# Run the full matrix — both jellyfin-v11 and jellyfin-v12 in one invocation
+# Run the full matrix — both jellyfin-10.11.11 and jellyfin-12.4 in one invocation
 pnpm test:e2e
 
 # Run only one version (note: no `--` — pnpm 11 does not forward args past it)
-pnpm test:e2e --project=jellyfin-v11
-pnpm test:e2e --project=jellyfin-v12
+pnpm test:e2e --project=jellyfin-10.11.11
+pnpm test:e2e --project=jellyfin-12.4
 
 # After you're done, stop the containers. Keep `-v`: the images declare anonymous
 # /config and /cache volumes, and a plain `down` leaves them behind. After the next
 # rebuild.sh they shadow the freshly baked config, so the API key in .server.*.json
 # no longer exists in the container and every check fails with HTTP 401.
-docker compose -f tests/e2e/docker-compose.v11.yml down -v
-docker compose -f tests/e2e/docker-compose.v12.yml down -v
+docker compose -f tests/e2e/docker-compose.10.11.11.yml down -v
+docker compose -f tests/e2e/docker-compose.12.4.yml down -v
 ```
 
-> **Note on version naming**: The project labels jellyfin-v11 and jellyfin-v12 are colloquial — they refer to Jellyfin major lineages (10.10.x → 10.11.x is "v11", 12.0.x → 12.1.x is "v12"). The actual images pinned are 10.10.3 and 12.0-rc7.20260831-232051 (immutable timestamped tag).
+> **Versions**: the projects are named after the exact Jellyfin versions they run. 12.4 is the main target (latest stable at the time of writing); 10.11.11 is the last of the old line. 10.10 and older are no longer tested. Images are pinned to immutable timestamped tags in `tests/e2e/docker/rebuild.sh`; raise a version in a PR of its own.
 
 Jellyfin needs roughly 22 seconds from a cold up -d to answer HTTP requests. The test suite's global setup polls for up to 60 seconds before giving up with an actionable error message.
 
-## Compatibility matrix (v11 / v12 — permanent dual gate)
+## Compatibility matrix
 
-JellyTunes must work against Jellyfin **v10.10–v11** (legacy auth included) **and**
-against **v12** with hardened auth (`EnableLegacyAuthorization=false`). The two
+JellyTunes must work against Jellyfin **10.11** (legacy auth still accepted) **and**
+against **12.x** with hardened auth (`EnableLegacyAuthorization=false`). The two
 Playwright projects are the standing gate for both ends of that range:
 
-| Project        | Image                                        | Auth posture                                                                 |
-| -------------- | -------------------------------------------- | ---------------------------------------------------------------------------- |
-| `jellyfin-v11` | `jellyfin/jellyfin:10.10.3`                  | legacy `X-Emby-Token` still accepted                                         |
-| `jellyfin-v12` | `jellyfin/jellyfin:12.0-rc7.20260831-232051` | `EnableLegacyAuthorization=false`, modern `Authorization: MediaBrowser` only |
+| Project             | Image                                        | Auth posture                                                                 |
+| ------------------- | -------------------------------------------- | ---------------------------------------------------------------------------- |
+| `jellyfin-10.11.11` | `jellyfin/jellyfin:10.11.11.20260606-153911` | legacy `X-Emby-Token` still accepted                                         |
+| `jellyfin-12.4`     | `jellyfin/jellyfin:12.4.20261026-211555`     | `EnableLegacyAuthorization=false`, modern `Authorization: MediaBrowser` only |
 
-`rebuild.sh v12` injects the hardening flag into `system.xml` before baking the
+`rebuild.sh 12.4` injects the hardening flag into `system.xml` before baking the
 image. Both projects run the same 11 scenarios (18 Playwright tests each, 36 in total) and are
 expected to end with everything passing and nothing skipped. See `docs/JELLYFIN_API.md` →
-"Authentication header" for the auth details.
+"Authentication header" for the auth details (that audit was run on 10.10.3 and 12.0).
 
 ## Test Status
 
@@ -77,10 +77,10 @@ The suite runs 11 scenarios (18 Playwright tests per project):
 The dual-project matrix exercises **both** auth flows against both Jellyfin
 majors:
 
-| Auth flow → / Jellyfin project | `jellyfin-v11` | `jellyfin-v12` |
-| ------------------------------ | -------------- | -------------- |
-| API key (default mode)         | E1             | E1             |
-| Username + password            | E10            | E10            |
+| Auth flow → / Jellyfin project | `jellyfin-10.11.11` | `jellyfin-12.4` |
+| ------------------------------ | ------------------- | --------------- |
+| API key (default mode)         | E1                  | E1              |
+| Username + password            | E10                 | E10             |
 
 `provision.mjs` writes `username: 'e2e'` and `password: 'e2e-password'` into
 `.server.<version>.json`; the E10 spec pulls them through `login()`'s
@@ -98,17 +98,17 @@ The select-all confirmation dialog (select-all-confirm-dialog) is not covered: i
 
 ## Known Issues
 
-### v12 provisioning — resolved
+### Jellyfin 12 provisioning — resolved
 
-`bash tests/e2e/docker/rebuild.sh v12` and `pnpm test:e2e --project=jellyfin-v12`
+`bash tests/e2e/docker/rebuild.sh 12.4` and `pnpm test:e2e --project=jellyfin-12.4`
 both work. History, for the record:
 
-- `provision.mjs` was migrated `provision.mjs` to the `Authorization: MediaBrowser`
+- `provision.mjs` was migrated to the `Authorization: MediaBrowser`
   header. The `{ Username, Pw }` body to `/Users/AuthenticateByName` is fine on
   Jellyfin 12.0 — that part was never the problem.
 - What actually remained was fixed afterwards:
   1. `rebuild.sh` hardcoded the moving `jellyfin/jellyfin:12.0-rc7` rc tag →
-     now pinned to the immutable `12.0-rc7.20260831-232051`.
+     now pinned to an immutable timestamped tag (the current pins are in the table above).
   2. `rebuild.sh` ran `docker cp` against the _live_ throwaway container, baking
      an inconsistent SQLite snapshot (uncheckpointed WAL) that crashed Jellyfin
      12's migration service on boot (exit 139). It now `docker stop`s the
@@ -295,7 +295,7 @@ E1 drives; the password form is what E10 drives .
 
 ## Server Configuration
 
-The test suite reads server connection details from tests/e2e/.server.v11.json or .server.v12.json (one per version), gitignored files generated by rebuild.sh:
+The test suite reads server connection details from tests/e2e/.server.10.11.11.json or .server.12.4.json (one per version), gitignored files generated by rebuild.sh:
 
 ```json
 {
@@ -320,12 +320,9 @@ Music fixtures are generated in tests/e2e/fixtures/music/ by the rebuild script 
 
 The test suite's globalSetup hook explicitly fails (with an actionable error message) if the Jellyfin server is unavailable. There is no silent skip. This ensures that developers catch connectivity issues immediately instead of getting a false green.
 
-## Local Development Only
+## Where It Runs
 
-The E2E suite runs on the developer's machine. It is:
+- **Locally**: needs Docker; see Quick Start above.
+- **CI** (`.github/workflows/e2e.yml`, Linux, under xvfb): Jellyfin 12.4 on every pull request that touches `src/` or `tests/e2e/`; 12.4 and 10.11.11 on a `v*` tag or a manual run. It is advisory (not part of the required `result` check) until it has run about ten times without a false failure.
 
-- Not a CI gate and not run in workflows (moving it to CI is planned)
-- Requires Docker to be running
-- Requires manual docker compose management
-
-CI gates pull requests with typecheck, lint, format, build and the unit tests on Ubuntu and Windows.
+CI also gates every pull request with typecheck, lint, format, build and the unit tests on Ubuntu and Windows.

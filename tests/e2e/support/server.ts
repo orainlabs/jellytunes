@@ -16,7 +16,7 @@ export interface ServerConfig {
 
 const REBUILD_HINT =
   'Run: bash tests/e2e/docker/rebuild.sh\n' +
-  'Then: docker compose -f tests/e2e/docker-compose.v11.yml up -d';
+  'Then: docker compose -f tests/e2e/docker-compose.12.4.yml up -d';
 
 const STARTUP_HINT = 'Run: docker compose -f tests/e2e/docker-compose.yml up -d';
 
@@ -158,8 +158,14 @@ export async function assertServerMajor(version: string, expected: number): Prom
  * Returns `null` when nothing can be determined — the caller can then decide
  * to skip the preflight (multi-project run) or refuse to proceed.
  */
+/** Major number of a version key such as "12.4" or "10.11.11"; null if it is not one. */
+function majorOf(version: string): number | null {
+  const m = /^(\d+)\.\d+/.exec(version);
+  return m ? Number.parseInt(m[1], 10) : null;
+}
+
 export type ResolvedTarget = {
-  version: 'v11' | 'v12';
+  version: string;
   expectedMajor: number;
 };
 
@@ -178,11 +184,10 @@ export function resolveProjectTarget(
   // happens lazily in each fixture, so globalSetup does nothing here.
   if (projectArgs.length === 0) {
     const v = env.JELLYFIN_VERSION;
-    if (v === 'v11' || v === 'v12') {
+    if (v && majorOf(v) !== null) {
       return {
         version: v,
-        expectedMajor:
-          Number.parseInt(env.JELLYFIN_EXPECTED_MAJOR ?? '', 10) || (v === 'v11' ? 10 : 12),
+        expectedMajor: Number.parseInt(env.JELLYFIN_EXPECTED_MAJOR ?? '', 10) || majorOf(v)!,
       };
     }
     return null;
@@ -194,9 +199,10 @@ export function resolveProjectTarget(
   const project = config.projects.find((p) => p.name === projectName);
   if (!project?.use?.jellyfinVersion) return null;
   const version = project.use.jellyfinVersion;
-  if (version !== 'v11' && version !== 'v12') return null;
+  const major = majorOf(version);
+  if (major === null) return null;
   return {
     version,
-    expectedMajor: project.use.jellyfinExpectedMajor ?? (version === 'v11' ? 10 : 12),
+    expectedMajor: project.use.jellyfinExpectedMajor ?? major,
   };
 }

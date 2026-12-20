@@ -3,7 +3,7 @@ import { chmodSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import ffprobe from '@ffprobe-installer/ffprobe';
 import { test, expect, login } from '../support/app';
-import { addDestination, listTree, selectAlbum } from '../support/actions';
+import { addDestination, dismissSyncSuccessModal, listTree, selectAlbum } from '../support/actions';
 
 /**
  * @ffprobe-installer publishes its binary as mode 644 (unlike @ffmpeg-installer),
@@ -57,8 +57,17 @@ test('E4: the MP3 toggle converts FLAC sources to playable MP3', async ({
   await page.getByTestId('confirm-sync-button').click();
   await expect(page.getByTestId('sync-preview-modal')).toBeHidden();
 
+  // FFmpeg writes straight into the destination and three conversions run at
+  // once, so the three .mp3 paths exist before any of them is complete. Wait
+  // for the end of the sync, not for the files to appear, or ffprobe reads a
+  // half-written file (seen on slower Linux runners).
+  await expect(page.getByRole('heading', { name: /^Sync complete$/i })).toBeVisible({
+    timeout: 180_000,
+  });
+  await dismissSyncSuccessModal(page);
+
   await expect
-    .poll(() => listTree(destDir).filter((f) => f.endsWith('.mp3')).length, { timeout: 180_000 })
+    .poll(() => listTree(destDir).filter((f) => f.endsWith('.mp3')).length, { timeout: 30_000 })
     .toBe(3);
 
   const tree = listTree(destDir);

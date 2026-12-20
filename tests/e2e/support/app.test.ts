@@ -9,12 +9,12 @@ describe('login()', () => {
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), 'jellytunes-e2e-test-'));
     writeFileSync(
-      join(tmp, '.server.v11.json'),
-      JSON.stringify({ url: 'http://v11:8096', apiKey: 'k11', userId: 'u11' }),
+      join(tmp, '.server.10.11.11.json'),
+      JSON.stringify({ url: 'http://s10:8096', apiKey: 'k11', userId: 'u11' }),
     );
     writeFileSync(
-      join(tmp, '.server.v12.json'),
-      JSON.stringify({ url: 'http://v12:8097', apiKey: 'k12', userId: 'u12' }),
+      join(tmp, '.server.12.4.json'),
+      JSON.stringify({ url: 'http://s12:8097', apiKey: 'k12', userId: 'u12' }),
     );
   });
 
@@ -22,7 +22,7 @@ describe('login()', () => {
     rmSync(tmp, { recursive: true });
   });
 
-  it('fills the auth form with the v11 per-version server config', async () => {
+  it('fills the auth form with the 10.11.11 per-version server config', async () => {
     process.env.E2E_CONFIG_DIR = tmp;
     const fills: Array<{ testId: string; value: string }> = [];
     const page = {
@@ -41,9 +41,9 @@ describe('login()', () => {
 
     const { login } = await import('./app');
     const { readServerConfig } = await import('./server');
-    await login(page as never, readServerConfig('v11'));
+    await login(page as never, readServerConfig('10.11.11'));
 
-    expect(fills).toContainEqual({ testId: 'server-url-input', value: 'http://v11:8096' });
+    expect(fills).toContainEqual({ testId: 'server-url-input', value: 'http://s10:8096' });
     expect(fills).toContainEqual({ testId: 'api-key-input', value: 'k11' });
   });
 });

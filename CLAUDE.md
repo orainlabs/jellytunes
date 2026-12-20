@@ -125,6 +125,6 @@ Never merge by hand into `main`, never force-push it.
 
 - **Unit tests** live alongside source in `src/sync/*.test.ts` and also in `tests/unit/`
 - **E2E tests** use Playwright in `tests/e2e/` — specs in `tests/e2e/specs/`, harness in `tests/e2e/support/`
-- E2E runs against a containerised Jellyfin and is local-only for now; CI does not run it. See `docs/E2E_TESTING.md`
+- E2E runs against a containerised Jellyfin and is run in CI on Linux by `e2e.yml` (advisory, not part of `result` yet) and locally with Docker. See `docs/E2E_TESTING.md`
 - E2E fixtures and `tests/e2e/.server.json` are generated, not committed
 - Unit tests run on `ubuntu-latest` **and `windows-latest`** (`checks.yml`), never on macOS. Guard any assertion about POSIX-only properties (execute bits, path separators, symlinks) behind a platform check, even when the test describes macOS or Linux behaviour. An execute bit, for example, lives in the git index as mode `100755`; on NTFS `statSync().mode & 0o111` is always `0`.

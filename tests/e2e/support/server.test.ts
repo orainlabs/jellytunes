@@ -13,12 +13,12 @@ describe('readServerConfig', () => {
       JSON.stringify({ url: 'http://default:8096', apiKey: 'k', userId: 'u' }),
     );
     writeFileSync(
-      join(tmp, '.server.v11.json'),
-      JSON.stringify({ url: 'http://v11:8096', apiKey: 'k11', userId: 'u11' }),
+      join(tmp, '.server.10.11.11.json'),
+      JSON.stringify({ url: 'http://s10:8096', apiKey: 'k11', userId: 'u11' }),
     );
     writeFileSync(
-      join(tmp, '.server.v12.json'),
-      JSON.stringify({ url: 'http://v12:8097', apiKey: 'k12', userId: 'u12' }),
+      join(tmp, '.server.12.4.json'),
+      JSON.stringify({ url: 'http://s12:8097', apiKey: 'k12', userId: 'u12' }),
     );
   });
 
@@ -31,25 +31,25 @@ describe('readServerConfig', () => {
     expect(cfg.url).toBe('http://default:8096');
   });
 
-  it('reads .server.v11.json when version="v11"', async () => {
+  it('reads .server.10.11.11.json when version="10.11.11"', async () => {
     process.env.E2E_CONFIG_DIR = tmp;
     const { readServerConfig } = await import('./server');
-    const cfg = readServerConfig('v11');
-    expect(cfg.url).toBe('http://v11:8096');
+    const cfg = readServerConfig('10.11.11');
+    expect(cfg.url).toBe('http://s10:8096');
   });
 
-  it('reads .server.v12.json when version="v12"', async () => {
+  it('reads .server.12.4.json when version="12.4"', async () => {
     process.env.E2E_CONFIG_DIR = tmp;
     const { readServerConfig } = await import('./server');
-    const cfg = readServerConfig('v12');
-    expect(cfg.url).toBe('http://v12:8097');
+    const cfg = readServerConfig('12.4');
+    expect(cfg.url).toBe('http://s12:8097');
   });
 
   it('throws with rebuild hint when per-version config missing', async () => {
     process.env.E2E_CONFIG_DIR = tmp;
-    rmSync(join(tmp, '.server.v11.json'));
+    rmSync(join(tmp, '.server.10.11.11.json'));
     const { readServerConfig } = await import('./server');
-    expect(() => readServerConfig('v11')).toThrow(/rebuild\.sh v11/);
+    expect(() => readServerConfig('10.11.11')).toThrow(/rebuild\.sh 10\.11\.11/);
   });
 });
 
@@ -63,12 +63,12 @@ describe('assertServerMajor', () => {
       JSON.stringify({ url: 'http://default:8096', apiKey: 'k', userId: 'u' }),
     );
     writeFileSync(
-      join(tmp, '.server.v11.json'),
-      JSON.stringify({ url: 'http://v11:8096', apiKey: 'k11', userId: 'u11' }),
+      join(tmp, '.server.10.11.11.json'),
+      JSON.stringify({ url: 'http://s10:8096', apiKey: 'k11', userId: 'u11' }),
     );
     writeFileSync(
-      join(tmp, '.server.v12.json'),
-      JSON.stringify({ url: 'http://v12:8097', apiKey: 'k12', userId: 'u12' }),
+      join(tmp, '.server.12.4.json'),
+      JSON.stringify({ url: 'http://s12:8097', apiKey: 'k12', userId: 'u12' }),
     );
   });
 
@@ -81,7 +81,7 @@ describe('assertServerMajor', () => {
       new Response(JSON.stringify({ ServerVersion: '10.10.3' }), { status: 200 })) as typeof fetch;
     try {
       const { assertServerMajor } = await import('./server');
-      await expect(assertServerMajor('v11', 10)).resolves.toBeUndefined();
+      await expect(assertServerMajor('10.11.11', 10)).resolves.toBeUndefined();
     } finally {
       globalThis.fetch = origFetch;
     }
@@ -94,7 +94,7 @@ describe('assertServerMajor', () => {
       new Response(JSON.stringify({ ServerVersion: '10.10.3' }), { status: 200 })) as typeof fetch;
     try {
       const { assertServerMajor } = await import('./server');
-      await expect(assertServerMajor('v12', 12)).rejects.toThrow(/expected 12, got 10/);
+      await expect(assertServerMajor('12.4', 12)).rejects.toThrow(/expected 12, got 10/);
     } finally {
       globalThis.fetch = origFetch;
     }
@@ -107,7 +107,7 @@ describe('assertServerMajor', () => {
       new Response(JSON.stringify({ Version: '10.10.3' }), { status: 200 })) as typeof fetch;
     try {
       const { assertServerMajor } = await import('./server');
-      await expect(assertServerMajor('v11', 10)).resolves.toBeUndefined();
+      await expect(assertServerMajor('10.11.11', 10)).resolves.toBeUndefined();
     } finally {
       globalThis.fetch = origFetch;
     }
@@ -120,8 +120,8 @@ describe('authenticated requests use MediaBrowser auth header', () => {
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), 'jellytunes-e2e-test-'));
     writeFileSync(
-      join(tmp, '.server.v11.json'),
-      JSON.stringify({ url: 'http://v11:8096', apiKey: 'k11', userId: 'u11' }),
+      join(tmp, '.server.10.11.11.json'),
+      JSON.stringify({ url: 'http://s10:8096', apiKey: 'k11', userId: 'u11' }),
     );
   });
 
@@ -140,7 +140,7 @@ describe('authenticated requests use MediaBrowser auth header', () => {
     }) as typeof fetch;
     try {
       const { assertServerReachable } = await import('./server');
-      await assertServerReachable('v11');
+      await assertServerReachable('10.11.11');
       expect(seenAuthHeader).toBe('MediaBrowser Token="k11"');
       expect(seenLegacyHeader).toBeNull();
     } finally {
@@ -164,7 +164,7 @@ describe('authenticated requests use MediaBrowser auth header', () => {
     }) as typeof fetch;
     try {
       const { assertMediaDownloadable } = await import('./server');
-      await assertMediaDownloadable('v11');
+      await assertMediaDownloadable('10.11.11');
       // Both the list and the download calls must use the modern header
       expect(seenHeaders).toEqual(['MediaBrowser Token="k11"', 'MediaBrowser Token="k11"']);
     } finally {

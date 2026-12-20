@@ -98,7 +98,7 @@ export async function confirmSyncFromPreview(
  * are already there while the modal has not painted yet. Waiting on the heading
  * (not just probing `isVisible()` once) closes that race. Its `z-50` backdrop
  * intercepts pointer events, so any post-sync UI interaction — a second sync,
- * a tab switch — hangs for 30 s until it is gone (observed on jellyfin-v12 for
+ * a tab switch — hangs for 30 s until it is gone (observed on jellyfin-12.4 for
  * E3 and E7, ORAIN-0599).
  *
  * The modal is genuinely optional (Escape / backdrop click also dismiss it and
