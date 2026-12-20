@@ -126,7 +126,7 @@ function makeCore(
     getItem: async (id) => ({ id, name: 'Album', type: 'MusicAlbum' }),
     downloadItemStream: async () => {
       const { Readable } = await import('node:stream');
-      return Readable.from(MP3_BYTES);
+      return Readable.from([MP3_BYTES]);
     },
     ...overrides,
   });
