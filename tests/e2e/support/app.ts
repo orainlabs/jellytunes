@@ -9,6 +9,19 @@ import {
 } from '@playwright/test';
 import { assertServerMajor, readServerConfig, type ServerConfig } from './server';
 
+/** Starts the built app with all of its state under `userDataDir`. */
+export function launchApp(userDataDir: string): Promise<ElectronApplication> {
+  return electron.launch({
+    args: [
+      join(__dirname, '..', '..', '..', 'dist', 'main', 'index.js'),
+      `--user-data-dir=${userDataDir}`,
+      // GitHub's Linux runners cannot set up Chromium's SUID sandbox.
+      ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : []),
+    ],
+    env: { ...process.env, NODE_ENV: 'test' },
+  });
+}
+
 interface AppFixtures {
   userDataDir: string;
   destDir: string;
@@ -73,15 +86,7 @@ export const test = base.extend<
   },
 
   app: async ({ userDataDir }, use) => {
-    const app = await electron.launch({
-      args: [
-        join(__dirname, '..', '..', '..', 'dist', 'main', 'index.js'),
-        `--user-data-dir=${userDataDir}`,
-        // GitHub's Linux runners cannot set up Chromium's SUID sandbox.
-        ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : []),
-      ],
-      env: { ...process.env, NODE_ENV: 'test' },
-    });
+    const app = await launchApp(userDataDir);
     await use(app);
     await app.close();
   },
