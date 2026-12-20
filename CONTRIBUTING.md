@@ -46,8 +46,9 @@ Run these locally before opening a pull request:
 ```bash
 pnpm check                      # typecheck, lint, format check and build
 pnpm test:unit                  # unit tests (Vitest)
-bash scripts/check-spanish.sh   # everything in the repo is English
 ```
+
+Everything in the repo is in English: code, comments, tests and documentation.
 
 The repo ships an optional pre-commit hook in `.hooks/`. Enable it once per clone with:
 

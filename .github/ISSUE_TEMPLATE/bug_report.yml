@@ -50,5 +50,5 @@ body:
     id: log
     attributes:
       label: Log
-      description: 'About > Open log folder, then paste the relevant lines. Check them for private data first.'
+      description: 'About > Log files > Open folder, then paste the relevant lines. Check them for private data first.'
       render: text

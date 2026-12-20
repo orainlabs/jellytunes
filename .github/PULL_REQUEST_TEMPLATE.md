@@ -14,7 +14,7 @@
 
 ## Checklist
 
-- [ ] `pnpm check`, `pnpm test:unit` and `bash scripts/check-spanish.sh` pass
+- [ ] `pnpm check` and `pnpm test:unit` pass
 - [ ] A test fails without this change
 - [ ] Everything I wrote is in English
 - [ ] I understand every line of this change (including any written with an AI assistant)
