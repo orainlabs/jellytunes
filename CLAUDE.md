@@ -27,6 +27,17 @@ zero matches.
 Work notes and specs kept outside this repo may be in any language; nothing in
 the repo links to them.
 
+## Voice
+
+Applies to UI text, the CHANGELOG and release notes.
+
+- Start with the fact.
+- Short sentences, real numbers.
+- No hype and no em dashes.
+- Say what may annoy the user on update.
+- State only what is on `main` and checked.
+- Link the GitHub release.
+
 ## What This Project Does
 
 JellyTunes is an Electron + React desktop app that syncs music libraries from a Jellyfin media server to portable devices (USB drives, SD cards). It handles selective sync, format conversion (FLAC→MP3 via FFmpeg), and preserves the server's folder structure on the destination device.
@@ -51,6 +62,8 @@ pnpm package          # Build + create installers
 To run a single test file: `pnpm vitest run src/sync/sync.test.ts`
 
 ## Architecture
+
+The UI follows `DESIGN.md`. Read it before changing colours, type or components.
 
 The app has three Electron processes plus a shared sync module:
 
