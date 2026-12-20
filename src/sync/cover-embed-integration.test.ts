@@ -33,17 +33,18 @@ import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { createFFmpegConverter } from './sync-files';
 import { resolveFFmpegPath, resolveFFprobePath } from './ffmpeg-path';
+import { reportMissingTool } from './missing-tool';
 
 const ffmpegPath = resolveFFmpegPath();
 const canRun = spawnSync(ffmpegPath, ['-version'], { stdio: 'ignore' }).status === 0;
 if (!canRun) {
-  console.warn(`[skip] FFmpeg not available at ${ffmpegPath}`);
+  reportMissingTool('FFmpeg', ffmpegPath);
 }
 const ffprobePath = resolveFFprobePath();
 const canProbe =
   spawnSync(ffprobePath, ['-version'], { stdio: 'ignore', timeout: 5000 }).status === 0;
 if (!canProbe) {
-  console.warn(`[skip] FFprobe not available at ${ffprobePath}`);
+  reportMissingTool('FFprobe', ffprobePath);
 }
 
 // 1 s of 64 kbps mono MP3 ≈ 8 KB; ID3v2 + cover (re-encoded to baseline
