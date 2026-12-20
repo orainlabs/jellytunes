@@ -10,20 +10,36 @@ Open a [GitHub Issue](https://github.com/orainlabs/jellytunes/issues) with:
 - What you expected to happen vs. what actually happened
 - Your OS, Electron version, and Jellyfin server version
 
-## Pre-commit Hooks
+## Checks Before You Push
 
-The project uses Husky to run a pre-commit hook that blocks commits when TypeScript has type errors. Before committing:
+Run these locally before opening a pull request:
 
 ```bash
-pnpm typecheck  # Verify no type errors exist
+pnpm check                      # typecheck, lint, format check and build
+pnpm test:unit                  # unit tests (Vitest)
+bash scripts/check-spanish.sh   # everything in the repo is English
 ```
+
+The repo ships an optional pre-commit hook in `.hooks/`. Enable it once per clone with:
+
+```bash
+git config core.hooksPath .hooks
+```
+
+CI runs the same checks on Ubuntu and Windows for every pull request. The end-to-end suite
+(`pnpm test:e2e`, see [docs/E2E_TESTING.md](docs/E2E_TESTING.md)) needs Docker and runs locally only.
 
 ## Submitting Changes
 
 1. Fork the repo and create a branch from `main`
-2. Make your changes
-3. Run `pnpm typecheck` and `pnpm test` to verify nothing is broken
-4. Open a Pull Request with a clear description of what you changed and why
+2. Make your changes, with a test that fails without them
+3. Run the checks above
+4. Open a Pull Request against `main` with a clear description of what you changed and why,
+   and `Refs #<issue>` when it relates to one
+
+`main` is protected: every change goes through a pull request and is squash-merged once the
+required `result` check is green. A maintainer reviews and merges; pull requests from outside
+contributors are merged by the project owner.
 
 ## Development Setup
 
@@ -51,7 +67,7 @@ Follow this format:
 - Bullet points describing what changed and why
 - Keep lines under 72 characters
 
-Closes #<issue>, relates to #<issue>
+Refs #<issue>
 ```
 
 ### Types
@@ -72,14 +88,14 @@ feat(usb-detection): add polling backup to detect mount/unmount without disconne
 - Detects volume unmount from Finder/eject without physical device disconnect
 - Uses 15s polling interval with 5s cooldown to avoid duplicate events
 
-Closes JELLY-0005, JELLY-0009
+Refs #5
 ```
 
 ### Rules
 
 - First line: type(scope): subject (max 50 chars)
 - Body: bullet points explaining what/why (not how)
-- Last line: references to issues/tasks (Closes, Fixes, Relates to)
+- Last line: reference to the issue (`Refs #N`)
 - Use imperative mood ("add" not "added")
 
 ## Editor Setup

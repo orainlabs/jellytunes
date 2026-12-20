@@ -158,7 +158,7 @@ pnpm dev
 
 This starts the Vite dev server and launches the Electron window.
 
-**Requirements**: Node.js 18+ and [pnpm](https://pnpm.io)
+**Requirements**: Node.js 24 (the version CI uses) and [pnpm](https://pnpm.io)
 
 ### Commands
 

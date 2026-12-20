@@ -24,8 +24,8 @@ run it before opening a PR. The script's own patterns are an exception (they
 define the rule); everything else in `src tests docs scripts *.md` must return
 zero matches.
 
-Out of scope: task specs and bodies under `orainlabs/tasks/` (they live outside
-the repo and may be written in the author's language).
+Work notes and specs kept outside this repo may be in any language; nothing in
+the repo links to them.
 
 ## What This Project Does
 
@@ -58,7 +58,7 @@ The app has three Electron processes plus a shared sync module:
 
 **Preload** (`src/preload/index.ts`) — IPC bridge that exposes a typed `api` object to the renderer. This is the contract between main and renderer.
 
-**Renderer** (`src/renderer/src/App.tsx`) — Single large React component handling library navigation (artists/albums/playlists), device selection, and sync UI with progress tracking.
+**Renderer** (`src/renderer/src/App.tsx`) — Top-level React component that composes the screens. The state and logic live in hooks under `src/renderer/src/hooks/` (`useLibrary`, `useDevices`, `useDeviceSelections`, `useSync`, `useJellyfinConnection`, `useTrackRegistry`, ...) and the UI in `src/renderer/src/components/`.
 
 **Sync module** (`src/sync/`) — Standalone, testable sync engine with dependency injection:
 
@@ -67,6 +67,11 @@ The app has three Electron processes plus a shared sync module:
 - `sync-config.ts` — Config validation and `buildDestinationPath()` path construction
 - `sync-files.ts` — File system and FFmpeg audio conversion operations
 - `sync-progress.ts` — `ProgressEmitter` and `CancellationController`
+- `track-dedup.ts` — The single track-by-id deduplication shared by the engine and the renderer (first occurrence wins)
+- `download-validation.ts` — Pure checks on a downloaded body (audio magic bytes, size coherence)
+- `cover-image.ts` — Cover-art helpers (JPEG marker detection, Jellyfin cover URL)
+- `audio-formats.ts` — Format lists and concurrency constants
+- `ffmpeg-path.ts`, `temp-path.ts` — FFmpeg binary resolution in packaged apps; temp paths under `os.tmpdir()`
 - `types.ts` — All shared types (`SyncConfig`, `SyncInput`, `SyncProgress`, `SyncResult`, etc.)
 
 The sync module uses dependency injection: `SyncCore` accepts `{ api, fs, converter }` interfaces, making it fully testable with mocks without touching the real filesystem or network.
@@ -100,23 +105,26 @@ There is no changelog or "what's new" field in snapcraft.yaml, and the store lis
 
 ## Git Integration
 
-`main` is a **rebase-only trunk** — its history stays linear, no merge commits.
-Integrate a feature branch by rebasing it onto `main` and fast-forwarding:
+`main` is a **protected, linear trunk**: no direct pushes, no merge commits. Every change
+goes through a pull request:
 
-```bash
-git fetch origin
-git rebase origin/main        # from the feature branch
-git checkout main && git merge --ff-only <branch>
-```
+1. Branch from `origin/main` (one short branch per change) and open a PR with what, why,
+   how it was tested, and `Refs #N`. The issue is closed by the owner, not by the PR.
+2. The reviewer reads the PR. Findings are fixed in the same PR.
+3. On APPROVE the reviewer queues `gh pr merge N --auto --squash --match-head-commit <sha>`.
+   GitHub squash-merges as soon as the required check `result` is green. Nobody pushes
+   after an APPROVE; if a push is needed, the PR is reviewed again.
+4. Risky PRs carry the label `needs-owner`; the `owner-ok` check fails while it is set, so
+   they wait for the owner. It goes on: text users see, privacy or anything sent out,
+   `workers/`, workflows, release PRs, stored-data migrations and every outside
+   contributor's PR. Outside PRs never get `--auto`; a maintainer merges them on the owner's word.
 
-**Never `git merge <branch>` without `--ff-only`** — a merge commit breaks the
-linear history. To undo one that already landed: `git update-ref refs/heads/main
-<linear-tip> <merge-sha>` then `git push --force-with-lease`.
+Never merge by hand into `main`, never force-push it.
 
 ## Testing Strategy
 
 - **Unit tests** live alongside source in `src/sync/*.test.ts` and also in `tests/unit/`
 - **E2E tests** use Playwright in `tests/e2e/` — specs in `tests/e2e/specs/`, harness in `tests/e2e/support/`
-- E2E runs against a containerised Jellyfin and is local-only, never a CI gate. See `docs/E2E_TESTING.md`
+- E2E runs against a containerised Jellyfin and is local-only for now; CI does not run it. See `docs/E2E_TESTING.md`
 - E2E fixtures and `tests/e2e/.server.json` are generated, not committed
 - Unit tests run on `ubuntu-latest` **and `windows-latest`** (`checks.yml`), never on macOS. Guard any assertion about POSIX-only properties (execute bits, path separators, symlinks) behind a platform check, even when the test describes macOS or Linux behaviour. An execute bit, for example, lives in the git index as mode `100755`; on NTFS `statSync().mode & 0o111` is always `0`.

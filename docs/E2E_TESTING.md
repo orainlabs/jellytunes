@@ -1,6 +1,6 @@
 # E2E Testing
 
-JellyTunes uses Playwright to drive the real Electron app against a containerised Jellyfin server. The suite runs locally on the developer's machine and is not a CI gate.
+JellyTunes uses Playwright to drive the real Electron app against a containerised Jellyfin server. The suite runs locally on the developer's machine; CI does not run it yet.
 
 ## Quick Start
 
@@ -10,7 +10,7 @@ generates ~46 MB of fixtures per version):
 
 ```bash
 pnpm install                           # runs electron-builder install-app-deps
-                                       # (better-sqlite3 etc. against Electron 33)
+                                       # (better-sqlite3 etc. against the Electron ABI)
 bash tests/e2e/docker/rebuild.sh v11   # jellytunes-e2e:1-v11 from jellyfin/jellyfin:10.10.3
 bash tests/e2e/docker/rebuild.sh v12   # jellytunes-e2e:1-v12 from jellyfin/jellyfin:12.0-rc7.20260831-232051
 ```
@@ -52,27 +52,27 @@ Playwright projects are the standing gate for both ends of that range:
 | `jellyfin-v12` | `jellyfin/jellyfin:12.0-rc7.20260831-232051` | `EnableLegacyAuthorization=false`, modern `Authorization: MediaBrowser` only |
 
 `rebuild.sh v12` injects the hardening flag into `system.xml` before baking the
-image. Both suites run the same 10 scenarios and are expected to end **13 passed /
-1 skipped** (E5 is the parked `fixme`; E10 is the new password-mode spec added
-in ORAIN-0564 SO-3). Audited green end-to-end against real containers in
-ORAIN-0599 (see `docs/JELLYFIN_API.md` → "Authentication header").
+image. Both projects run the same 11 scenarios (18 Playwright tests each, 36 in total) and are
+expected to end with everything passing and nothing skipped. See `docs/JELLYFIN_API.md` →
+"Authentication header" for the auth details.
 
 ## Test Status
 
-The suite runs 10 scenarios (14 Playwright tests):
+The suite runs 11 scenarios (18 Playwright tests per project):
 
-| Scenario                   | Status     | Notes                                                                                                                                                                                   |
-| -------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **E1** Connection          | ✅ Passing | Verifies the Electron app connects to Jellyfin via the apikey form (default mode)                                                                                                       |
-| **E2** Sync & disk tree    | ✅ Passing | Downloads tracks and validates folder structure on disk                                                                                                                                 |
-| **E3** Re-sync no-op       | ✅ Passing | Historically flaked ~1 in 8. ORAIN-0599 traced it to the post-sync "Sync complete" modal painting after `listTree` sees the files; `dismissSyncSuccessModal()` now waits the modal out. |
-| **E4** FLAC→MP3 conversion | ✅ Passing | Converts FLAC to MP3 and validates output                                                                                                                                               |
-| **E5** Cancellation        | 🚧 Parked  | Full scenario body and assertions intact. Tracked by ORAIN-0671.                                                                                                                        |
-| **E6** Playlist sync       | ✅ Passing | Asserts the tracks and the generated .m3u8 index, including that its entries resolve on disk                                                                                            |
-| **E7** Deselect & remove   | ✅ Passing | Exercises the delete-only preview branch and asserts the destination ends empty                                                                                                         |
-| **E8** Metadata layout     | ✅ Passing | Untagged album (AlbumId→MusicAlbum) and compilation folder placement — 2 tests                                                                                                          |
-| **E9** Navigation          | ✅ Passing | Tabs, server-side search and select-all — 4 tests, no sync, fastest in the suite                                                                                                        |
-| **E10** Password auth      | ✅ Passing | Same library assertion as E1 but drives `login()` in `'password'` mode. Both projects run it. (ORAIN-0564 SO-3)                                                                         |
+| Scenario                   | Status     | Notes                                                                                                                                                                                                                                                                |
+| -------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **E1** Connection          | ✅ Passing | Verifies the Electron app connects to Jellyfin via the apikey form (default mode)                                                                                                                                                                                    |
+| **E2** Sync & disk tree    | ✅ Passing | Downloads tracks and validates folder structure on disk                                                                                                                                                                                                              |
+| **E3** Re-sync no-op       | ✅ Passing | Historically flaked ~1 in 8. It was traced to the post-sync "Sync complete" modal painting after `listTree` sees the files; `dismissSyncSuccessModal()` now waits the modal out.                                                                                     |
+| **E4** FLAC→MP3 conversion | ✅ Passing | Converts FLAC to MP3 and validates output                                                                                                                                                                                                                            |
+| **E5** Cancellation        | ✅ Passing | Cancels mid-sync once the progress label reads Copying/Converting, asserts the `CANCELLING` state, that no track is written after the cancel and that no temp files are left. Cancellation checkpoints in `copyTrackFile` and `convertAndCopy` are also unit tested. |
+| **E6** Playlist sync       | ✅ Passing | Asserts the tracks and the generated .m3u8 index, including that its entries resolve on disk                                                                                                                                                                         |
+| **E7** Deselect & remove   | ✅ Passing | Exercises the delete-only preview branch and asserts the destination ends empty                                                                                                                                                                                      |
+| **E8** Metadata layout     | ✅ Passing | Untagged album (AlbumId→MusicAlbum) and compilation folder placement — 2 tests                                                                                                                                                                                       |
+| **E9** Navigation          | ✅ Passing | Tabs, server-side search and select-all — 4 tests, no sync, fastest in the suite                                                                                                                                                                                     |
+| **E10** Password auth      | ✅ Passing | Same library assertion as E1 but drives `login()` in `'password'` mode. Both projects run it.                                                                                                                                                                        |
+| **E11** About modal        | ✅ Passing | The update-check line fits on one line in each of its four variants — 4 tests                                                                                                                                                                                        |
 
 The dual-project matrix exercises **both** auth flows against both Jellyfin
 majors:
@@ -98,35 +98,15 @@ The select-all confirmation dialog (select-all-confirm-dialog) is not covered: i
 
 ## Known Issues
 
-### E5: Sync Cancellation (Parked)
-
-Clicking the cancel button mid-sync does not reliably prevent all tracks from being written. This is not a narrow timing race:
-
-- **Observed behavior**: With 600-second fixtures, a sync runs roughly 30 seconds. The cancel button was clicked approximately 1 second into the sync, and all three tracks were written anyway.
-- **Wiring is correct**: The cancel path is wired end-to-end and has been traced through:
-  - useSync.ts:529 handleCancelSync
-  - → window.api.cancelSync()
-  - → ipcMain.handle('sync:cancel') at src/main/index.ts:1209
-  - → cancelSync() at src/main/index.ts:587
-  - → activeSyncCore.cancel()
-
-  There is no guard that swallows the click, so "the click goes nowhere" is ruled out.
-
-- **Unresolved question**: The next diagnostic step is to run the app with a fixed --user-data-dir, capture the logs with electron-log, and check whether the line "Sync cancellation requested" appears. If the line is present and all three tracks were still written, the app received the cancellation request and ignored it — a genuine defect in activeSyncCore.cancel(). If the line is absent, the IPC message never arrived — a test-side problem.
-
-- **Unit tests don't catch it either**: The existing unit test at src/sync/sync.test.ts:899 accepts either outcome ("should either cancel or complete (race condition)"), so the unit layer would not catch a broken cancellation.
-
-- **What remains intact**: The full scenario body and all assertions, including the guard that fails when the sync completes before it can be cancelled, are in tests/e2e/specs/e5-cancel.spec.ts. Nothing was weakened or omitted — only parked pending the diagnostic result.
-
-### v12 provisioning — resolved (ORAIN-0678 + ORAIN-0599)
+### v12 provisioning — resolved
 
 `bash tests/e2e/docker/rebuild.sh v12` and `pnpm test:e2e --project=jellyfin-v12`
 both work. History, for the record:
 
-- ORAIN-0678 migrated `provision.mjs` to the `Authorization: MediaBrowser`
+- `provision.mjs` was migrated `provision.mjs` to the `Authorization: MediaBrowser`
   header. The `{ Username, Pw }` body to `/Users/AuthenticateByName` is fine on
   Jellyfin 12.0 — that part was never the problem.
-- ORAIN-0599 fixed what actually remained:
+- What actually remained was fixed afterwards:
   1. `rebuild.sh` hardcoded the moving `jellyfin/jellyfin:12.0-rc7` rc tag →
      now pinned to the immutable `12.0-rc7.20260831-232051`.
   2. `rebuild.sh` ran `docker cp` against the _live_ throwaway container, baking
@@ -156,7 +136,7 @@ Test selectors use the data-testid attribute for locating UI elements. These con
 ### Authentication Screen
 
 The auth screen renders one of two forms. The default (apikey) form is what
-E1 drives; the password form is what E10 drives (ORAIN-0564 SO-3).
+E1 drives; the password form is what E10 drives .
 
 ```tsx
 // apikey mode (default — E1)
@@ -342,11 +322,10 @@ The test suite's globalSetup hook explicitly fails (with an actionable error mes
 
 ## Local Development Only
 
-The E2E suite is designed for local development. It is:
+The E2E suite runs on the developer's machine. It is:
 
-- Not a CI gate
-- Not run in workflows
+- Not a CI gate and not run in workflows (moving it to CI is planned)
 - Requires Docker to be running
 - Requires manual docker compose management
 
-For CI-gated testing, the suite relies on unit tests and critical user flow assertions in the Playwright config.
+CI gates pull requests with typecheck, lint, format, build and the unit tests on Ubuntu and Windows.
