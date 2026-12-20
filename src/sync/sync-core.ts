@@ -2255,6 +2255,41 @@ class SyncCoreImpl {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /**
+   * Write a file on the destination without ever leaving a partial file under
+   * its real name: `write` fills a hidden temporary name in the same folder,
+   * the result is checked (it exists, is not empty, and matches `expectedSize`
+   * when known), and only then is it renamed over `finalPath`. On any failure
+   * the temporary file is removed and `finalPath` is left exactly as it was.
+   * The rename stays on one device, so it is atomic and never a second copy.
+   */
+  private async writeViaTempName(
+    finalPath: string,
+    write: (tempPath: string) => Promise<void>,
+    expectedSize?: number,
+  ): Promise<void> {
+    const dir = path.dirname(finalPath);
+    const tempPath = path.join(
+      dir,
+      `.jtpart-${Date.now()}-${Math.random().toString(36).slice(2)}${path.extname(finalPath)}`,
+    );
+    try {
+      await write(tempPath);
+      const written = await this.deps.fs.stat(tempPath);
+      if (!written.isFile || written.size === 0) {
+        throw new Error('The converter reported success but wrote no data');
+      }
+      if (expectedSize !== undefined && written.size !== expectedSize) {
+        throw new Error(`Written size ${written.size} does not match the expected ${expectedSize}`);
+      }
+      this.cancellation.throwIfCancelled();
+      await this.deps.fs.rename(tempPath, finalPath);
+    } catch (error) {
+      await this.deps.fs.unlink(tempPath).catch(() => {});
+      throw error;
+    }
+  }
+
   private async copyTrackFile(
     track: TrackInfo,
     outputDir: string,
@@ -2266,8 +2301,10 @@ class SyncCoreImpl {
     // ORAIN-0737 AC2: stream the download through a temp file under
     // os.tmpdir() with extension iff track.format names a known audio
     // format. Mirrors convertAndCopy and reuses buildCopyTrackTempPath so
-    // the rules don't drift. The destination USB is NEVER written with a
-    // temp file directly (no .jt-tmp-* artefacts left behind — AC4).
+    // the rules don't drift. The download is buffered in os.tmpdir(); the
+    // finished file is then written under a hidden `.jtpart-*` name on the
+    // device, checked, and renamed (writeViaTempName). A failed write removes
+    // it, so no partial file ever carries the real name.
     const tmpPath = buildCopyTrackTempPath(track.format, Date.now());
     try {
       // ORAIN-0739: download + retry + stall + size + body validation in
@@ -2289,13 +2326,15 @@ class SyncCoreImpl {
             : undefined;
         const originalMeta = await this.deps.converter.readFileMetadata(tmpPath);
         const mergedMeta = mergeMetadata(originalMeta, trackMeta);
-        const result = await this.deps.converter.tagFile(
-          tmpPath,
-          outputPath,
-          mergedMeta,
-          embedCover,
-        );
-        if (!result.success) throw new Error(result.error ?? 'Tagging failed');
+        await this.writeViaTempName(outputPath, async (tempOut) => {
+          const result = await this.deps.converter.tagFile(
+            tmpPath,
+            tempOut,
+            mergedMeta,
+            embedCover,
+          );
+          if (!result.success) throw new Error(result.error ?? 'Tagging failed');
+        });
 
         if (coverArtMode === 'companion') {
           const coverBuffer = await this.getCoverArtBuffer(track.id, track.albumId, coverArtMode);
@@ -2306,7 +2345,11 @@ class SyncCoreImpl {
         // destination. Use the existing fs.read+write path so the FileSystem
         // mock (which doesn't expose a true read stream) works unchanged.
         const data = await this.deps.fs.readFile(tmpPath);
-        await this.deps.fs.writeFile(outputPath, data);
+        await this.writeViaTempName(
+          outputPath,
+          (tempOut) => this.deps.fs.writeFile(tempOut, data),
+          data.length,
+        );
       }
       return track.size ?? 0;
     } finally {
@@ -3887,31 +3930,33 @@ class SyncCoreImpl {
       // ORAIN-0732 AC1: FFmpeg receives -i file:<path> and can seek/sniff
       // the original format. The temp file is unlinked in the finally
       // block below.
-      const result = await this.deps.converter.convertStreamToMp3WithMeta(
-        tmpPath,
-        outputPath,
-        bitrate,
-        metadata,
-        embedCover,
-      );
-      if (!result.success) {
-        // ORAIN-0729 + ORAIN-0739 AC8: emit a diagnostic log line so the
-        // next failure does not require asking the reporter what FFmpeg
-        // received. The five AC1 fields are logged plus the three byte
-        // counts (receivedBytes vs contentLength vs declaredSize) as
-        // separate fields — this is the AC8 fix the 0.7.2 release was
-        // shipping wrong.
-        await this.logConversionFailureDiagnostic(
-          track,
+      await this.writeViaTempName(outputPath, async (tempOut) => {
+        const result = await this.deps.converter.convertStreamToMp3WithMeta(
           tmpPath,
-          downloadContentType,
-          downloadContentLength,
-          downloadResult.receivedBytes,
-          downloadResult.declaredSize,
-          result.error,
+          tempOut,
+          bitrate,
+          metadata,
+          embedCover,
         );
-        throw new Error(result.error ?? 'Conversion failed');
-      }
+        if (!result.success) {
+          // ORAIN-0729 + ORAIN-0739 AC8: emit a diagnostic log line so the
+          // next failure does not require asking the reporter what FFmpeg
+          // received. The five AC1 fields are logged plus the three byte
+          // counts (receivedBytes vs contentLength vs declaredSize) as
+          // separate fields — this is the AC8 fix the 0.7.2 release was
+          // shipping wrong.
+          await this.logConversionFailureDiagnostic(
+            track,
+            tmpPath,
+            downloadContentType,
+            downloadContentLength,
+            downloadResult.receivedBytes,
+            downloadResult.declaredSize,
+            result.error,
+          );
+          throw new Error(result.error ?? 'Conversion failed');
+        }
+      });
     } finally {
       await this.deps.fs.unlink(tmpPath).catch(() => {}); // always clean up temp
     }
