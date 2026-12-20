@@ -570,8 +570,8 @@ describe('ORAIN-0737 AC5 — Fixture H: extension-aware tagFile', () => {
       // observed in production manifested as a failed track + an
       // `Invalid data found` FFmpeg error; if we regressed, this assertion
       // fires before we even get to ffprobe.
-      expect(result.success).toBe(true);
       expect(result.errors).toEqual([]);
+      expect(result.success).toBe(true);
       expect(result.tracksCopied).toBe(1);
       expect(result.tracksFailed).not.toContain(track.id);
 
