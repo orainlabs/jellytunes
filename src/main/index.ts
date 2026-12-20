@@ -167,7 +167,8 @@ import {
   getSyncedItems,
   getDeviceSyncInfo,
   getRecentSyncHistory,
-  removeSyncedItems,
+  removeSyncedItemRows,
+  removeSyncedTracks,
   clearDestinationRecords,
   getSyncedTracksForDevice,
 } from './database';
@@ -1570,13 +1571,15 @@ ipcMain.handle(
       >;
       const result = await core.removeItems(itemIds, itemTypesMap, destinationPath);
       log.info(`Removed ${result.removed} tracks, ${result.errors.length} errors`);
-      // Remove from SQLite tracking
+      // Drop a track's record only once its file is gone. If anything was kept
+      // or failed, the items stay listed so the user can retry.
       try {
-        removeSyncedItems(destinationPath, itemIds);
+        removeSyncedTracks(destinationPath, result.removedTrackIds);
+        if (result.errors.length === 0) removeSyncedItemRows(destinationPath, itemIds);
       } catch (dbErr) {
-        log.warn('Failed to remove synced items from db:', dbErr);
+        log.warn('Failed to update synced records in db:', dbErr);
       }
-      return result;
+      return { removed: result.removed, errors: result.errors };
     } catch (error) {
       logSyncError(log, 'removeItems error', error);
       return { removed: 0, errors: [error instanceof Error ? error.message : String(error)] };
@@ -1623,7 +1626,11 @@ ipcMain.handle(
       >;
       const result = await core.removeItems(allIds, itemTypesMap, destinationPath);
       log.info(`clearDestination: removed ${result.removed} files, ${result.errors.length} errors`);
-      clearDestinationRecords(destinationPath);
+      if (result.errors.length === 0) {
+        clearDestinationRecords(destinationPath);
+      } else {
+        removeSyncedTracks(destinationPath, result.removedTrackIds);
+      }
       return { deleted: result.removed, errors: result.errors };
     } catch (error) {
       logSyncError(log, 'clearDestination error', error);

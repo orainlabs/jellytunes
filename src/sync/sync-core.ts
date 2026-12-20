@@ -607,6 +607,11 @@ function createDefaultDependencies(config: SyncConfig, logger?: SyncLogger): Syn
   };
 }
 
+/** Path used to compare a recorded destination path with one built at run time. */
+function normalizeOwnedPath(p: string): string {
+  return p.replace(/\\/g, '/');
+}
+
 /**
  * SyncCore implementation
  */
@@ -805,12 +810,17 @@ class SyncCoreImpl {
       // This prevents the race condition where runCopyPhase updates all records to
       // the new mode before cleanup can find the old companion records.
       const companionDirsSnapshot = new Set<string>();
+      // Sidecar .lrc files a previous sync wrote (exact paths, from its records).
+      const lrcSidecarsSnapshot = new Set<string>();
       try {
         const getTracks = this.deps.db?.getSyncedTracksForDevice ?? getSyncedTracksForDevice;
         const preSyncRecords = await Promise.resolve(getTracks(input.destinationPath));
         for (const rec of preSyncRecords) {
           if (rec.coverArtMode === 'companion') {
             companionDirsSnapshot.add(path.dirname(rec.destinationPath));
+          }
+          if (rec.lyricsMode === 'lrc') {
+            lrcSidecarsSnapshot.add(rec.destinationPath.replace(/\.[^.\\/]+$/, '.lrc'));
           }
         }
       } catch (_e) {
@@ -904,18 +914,7 @@ class SyncCoreImpl {
       // AC-2: When lyricsMode is embed, clean up stale .lrc files from prior syncs
       // Also includes tracks previously synced with lrc mode (from DB)
       if (options.lyricsMode === 'embed') {
-        const syncedBasenames = new Set(copyResult.syncedBasenames ?? []);
-
-        // Add basenames of tracks previously synced with 'lrc' mode (from DB)
-        const getTracks = this.deps.db?.getSyncedTracksForDevice ?? getSyncedTracksForDevice;
-        const dbRecords = await Promise.resolve(getTracks(input.destinationPath));
-        for (const rec of dbRecords) {
-          if (rec.lyricsMode === 'lrc') {
-            const baseName = getFilenameFromPath(rec.destinationPath).replace(/\.[^.]+$/, '');
-            syncedBasenames.add(baseName);
-          }
-        }
-        await this.cleanLrcFilesForEmbedMode(input.destinationPath, syncedBasenames);
+        await this.cleanLrcFilesForEmbedMode([...lrcSidecarsSnapshot]);
       }
 
       phaseManager.complete(stats);
@@ -975,6 +974,7 @@ class SyncCoreImpl {
       };
       return syncResult;
     } finally {
+      this.ownedRecordsCache = null;
       unsubscribe();
       // ORAIN-0740 cycle 2 (HIGH): [sync-end] must ALWAYS follow [sync-start].
       // Previously the emission lived in index.ts after `await syncCore.sync(...)`,
@@ -1125,6 +1125,10 @@ class SyncCoreImpl {
     for (const rec of allSyncedRecords) {
       syncedByTrackId.set(rec.trackId, rec);
     }
+    // Loaded once here; findOwnedAlternateFormats reads it per track.
+    this.ownedRecordsCache = new Map(
+      allSyncedRecords.map((rec) => [normalizeOwnedPath(rec.destinationPath), rec]),
+    );
 
     await runWithConcurrency(tracks, concurrency, async (track) => {
       if (this.cancellation.isCancelled()) return;
@@ -1737,7 +1741,15 @@ class SyncCoreImpl {
         }
       }
 
-      await this.deleteAlternateFormats(outputDir, outputFilename);
+      // Only a previous format that a sync recorded for this track is replaced,
+      // and only once the new file is written; anything else at that path
+      // belongs to the user.
+      const ownedAlternates = await this.findOwnedAlternateFormats(
+        destinationPath,
+        outputDir,
+        outputFilename,
+        track.id,
+      );
 
       if (willConvert) {
         await this.convertAndCopy(
@@ -1757,6 +1769,8 @@ class SyncCoreImpl {
         // runCopyPhase (using estimateOutputBytes), uniformly for every
         // outcome — including conversion and skipped/failed tracks.
       }
+
+      await this.deleteOwnedFiles(ownedAlternates);
 
       this.saveSyncedRecord(
         destinationPath,
@@ -1996,7 +2010,12 @@ class SyncCoreImpl {
             // (a stream already in error state does not re-emit
             // `'error'`). The `done` guard makes both 'close' and
             // 'finish' safe to call in any order.
-            stream.on('close', () => cleanup());
+            // A source that ended normally is done when the write stream
+            // finishes. Resolving on its close would read the temp file before
+            // the last bytes are flushed (seen as "0 B" on Windows).
+            stream.on('close', () => {
+              if (!(stream as unknown as { readableEnded?: boolean }).readableEnded) cleanup();
+            });
             writeStream.on('close', () => cleanup());
             armStallTimer();
             stream.pipe(writeStream);
@@ -2348,10 +2367,13 @@ class SyncCoreImpl {
     itemIds: string[],
     itemTypes: Map<string, ItemType>,
     destinationPath: string,
-  ): Promise<{ removed: number; errors: string[] }> {
-    if (itemIds.length === 0) return { removed: 0, errors: [] };
+  ): Promise<{ removed: number; errors: string[]; removedTrackIds: string[] }> {
+    if (itemIds.length === 0) return { removed: 0, errors: [], removedTrackIds: [] };
 
-    const { tracks: rawTracks } = await this.deps.api.getTracksForItems(itemIds, itemTypes);
+    const { tracks: rawTracks, errors: fetchErrors } = await this.deps.api.getTracksForItems(
+      itemIds,
+      itemTypes,
+    );
     const tracks = deduplicateTracks(rawTracks);
 
     // Auto-detect serverRootPath if not set
@@ -2360,8 +2382,13 @@ class SyncCoreImpl {
       if (detected) this.serverRootPath = detected;
     }
 
-    const errors: string[] = [];
+    // Items the server could not list are reported, so the caller keeps their
+    // records and they can be removed later.
+    const errors: string[] = fetchErrors.map((e) => `Could not list the tracks of an item: ${e}`);
     let removed = 0;
+    // Tracks whose file is gone (removed now, or already missing): their
+    // records can be dropped. Kept or failed files keep their record.
+    const removedTrackIds: string[] = [];
     const dirsToClean = new Set<string>();
 
     // Step 1: Delete M3U8 files for playlist items being removed
@@ -2381,48 +2408,70 @@ class SyncCoreImpl {
       }
     }
 
-    if (tracks.length === 0) return { removed: 0, errors: [] };
+    if (tracks.length === 0) return { removed: 0, errors, removedTrackIds: [] };
 
-    // Step 2: Collect all track paths still referenced by remaining M3U8 files.
-    // This is done AFTER deleting the playlist M3U8s above, so tracks exclusive
-    // to the removed playlists won't be protected.
-    const protectedPaths = await this.getM3u8ReferencedPaths(destinationPath);
+    // Only files that a sync recorded for this exact track are removed. If the
+    // records or a playlist on the device cannot be read, nothing is removed.
+    let owned: Map<string, SyncedTrackRecord>;
+    let protectedPaths: Set<string>;
+    try {
+      owned = await this.loadOwnedRecords(destinationPath);
+      // Step 2: Collect all track paths still referenced by remaining M3U8 files.
+      // This is done AFTER deleting the playlist M3U8s above, so tracks exclusive
+      // to the removed playlists won't be protected.
+      protectedPaths = await this.getM3u8ReferencedPaths(destinationPath);
+    } catch (error) {
+      return {
+        removed: 0,
+        removedTrackIds: [],
+        errors: [
+          `Nothing was removed because the sync records or a playlist on the device could not be read: ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+        ],
+      };
+    }
+    const ownedByTrackId = new Map<string, SyncedTrackRecord>();
+    for (const rec of owned.values()) ownedByTrackId.set(rec.trackId, rec);
+    const coverOwnedDirs = new Set<string>();
 
     // Step 3: Delete audio files not referenced by any remaining M3U8
     for (const track of tracks) {
       try {
         if (!track.path) continue;
-        const outputDir = this.getOutputDir(track, destinationPath, true);
-        const originalFilename = getFilenameFromPath(track.path);
-        const mp3Filename = originalFilename.replace(/\.[^.]+$/, '.mp3');
+        const rec = ownedByTrackId.get(track.id);
+        if (!rec) continue; // never synced to this device: not ours
+        const outputPath = normalizeOwnedPath(rec.destinationPath);
+        const outputDir = path.posix.dirname(outputPath);
+        if (!(await this.deps.fs.exists(outputPath))) {
+          removedTrackIds.push(track.id); // already gone: the record is stale
+          continue;
+        }
 
-        let deleted = false;
-        for (const filename of [originalFilename, mp3Filename]) {
-          const outputPath = `${outputDir}/${filename}`;
-          if (!(await this.deps.fs.exists(outputPath))) continue;
+        // A playlist on the device may reference this file. Compare the
+        // recorded path relative to the destination, which is exactly what
+        // the playlist lines hold (shortened or sanitised names included).
+        const destRoot = normalizeOwnedPath(destinationPath).replace(/\/+$/, '');
+        if (outputPath.startsWith(`${destRoot}/`)) {
+          const relativePath = outputPath.slice(destRoot.length + 1);
+          if (protectedPaths.has(relativePath)) continue; // referenced elsewhere
+        } else if (protectedPaths.size > 0) {
+          continue; // outside the destination: be conservative
+        }
 
-          // Compute relative path for this specific file (respecting actual extension)
-          if (this.serverRootPath && track.path) {
-            const baseRelative = getRelativePath(track.path, this.serverRootPath);
-            const ext = filename.match(/\.[^.]+$/)?.[0] ?? '';
-            const relativePath = baseRelative.replace(/\.[^.]+$/, ext);
-            if (protectedPaths.has(relativePath)) break; // referenced elsewhere
-          } else if (protectedPaths.size > 0) {
-            break; // can't compute relative path, be conservative
-          }
-
-          // AC-6: Delete the corresponding .lrc sidecar
+        // AC-6: Delete the .lrc sidecar only when the sync wrote it.
+        if (rec.lyricsMode === 'lrc') {
           const lrcPath = outputPath.replace(/\.[^.]+$/, '.lrc');
           if (await this.deps.fs.exists(lrcPath)) {
             await this.deps.fs.unlink(lrcPath);
           }
-
-          await this.deps.fs.unlink(outputPath);
-          deleted = true;
-          dirsToClean.add(outputDir);
-          break;
         }
-        if (deleted) removed++;
+
+        await this.deps.fs.unlink(outputPath);
+        if (rec.coverArtMode === 'companion') coverOwnedDirs.add(outputDir);
+        dirsToClean.add(outputDir);
+        removed++;
+        removedTrackIds.push(track.id);
       } catch (error) {
         errors.push(
           `Failed to remove "${track.name}": ${error instanceof Error ? error.message : 'Unknown error'}`,
@@ -2430,14 +2479,9 @@ class SyncCoreImpl {
       }
     }
 
-    // AC-7: Detect and remove orphaned .lrc files in affected directories
-    // (files without corresponding audio files)
-    for (const dir of dirsToClean) {
-      await this.cleanOrphanedLrcFiles(dir);
-    }
-
-    // AC-3: Clean cover.jpg from directories that are now empty of audio files
-    for (const dir of dirsToClean) {
+    // AC-3: Remove cover.jpg from directories that are now empty of audio files,
+    // but only where a sync wrote it (companion mode).
+    for (const dir of coverOwnedDirs) {
       await this.cleanCoverIfDirEmpty(dir);
     }
 
@@ -2447,7 +2491,7 @@ class SyncCoreImpl {
       await this.cleanEmptyDir(dir, destinationPath);
     }
 
-    return { removed, errors };
+    return { removed, errors, removedTrackIds };
   }
 
   /**
@@ -2456,22 +2500,25 @@ class SyncCoreImpl {
    */
   private async getM3u8ReferencedPaths(destinationPath: string): Promise<Set<string>> {
     const referenced = new Set<string>();
+    let entries: string[];
     try {
-      const entries = await this.deps.fs.readdir(destinationPath);
-      const m3u8Files = entries.filter((e) => e.toLowerCase().endsWith('.m3u8'));
-      for (const m3u8File of m3u8Files) {
-        try {
-          const content = await this.deps.fs.readFile(`${destinationPath}/${m3u8File}`);
-          for (const line of content.toString('utf8').split('\n')) {
-            const trimmed = line.trim();
-            if (trimmed && !trimmed.startsWith('#')) referenced.add(trimmed);
-          }
-        } catch {
-          /* ignore unreadable files */
-        }
-      }
+      entries = await this.deps.fs.readdir(destinationPath);
     } catch {
-      /* ignore if destination doesn't exist */
+      return referenced; // destination does not exist: no playlists
+    }
+    for (const m3u8File of entries.filter((e) => e.toLowerCase().endsWith('.m3u8'))) {
+      try {
+        const content = await this.deps.fs.readFile(`${destinationPath}/${m3u8File}`);
+        for (const line of content.toString('utf8').split('\n')) {
+          const trimmed = line.trim();
+          if (trimmed && !trimmed.startsWith('#')) referenced.add(normalizeOwnedPath(trimmed));
+        }
+      } catch (error) {
+        // An unreadable playlist must not silently drop its protection.
+        throw new Error(
+          `cannot read playlist ${m3u8File}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      }
     }
     return referenced;
   }
@@ -3084,13 +3131,17 @@ class SyncCoreImpl {
   }
 
   private async cleanEmptyDir(dir: string, basePath: string): Promise<void> {
+    // Recorded paths may use either separator (Windows): compare one form.
+    dir = normalizeOwnedPath(dir);
+    basePath = normalizeOwnedPath(basePath);
     if (dir === basePath || !dir.startsWith(basePath + '/')) return;
     try {
       const contents = await this.deps.fs.readdir(dir);
       const meaningfulContents = contents.filter((f) => this.isMusicFile(f));
       if (meaningfulContents.length === 0) {
-        // Delete system/hidden files first so rmdir can succeed
-        for (const f of contents) {
+        // Delete OS junk files first so rmdir can succeed. Other hidden
+        // files are the user's: they stay, and so does the folder.
+        for (const f of contents.filter((name) => this.SYSTEM_FILES.has(name))) {
           try {
             await this.deps.fs.unlink(`${dir}/${f}`);
           } catch {
@@ -3098,7 +3149,7 @@ class SyncCoreImpl {
           }
         }
         await this.deps.fs.rmdir(dir);
-        const parent = path.dirname(dir);
+        const parent = path.posix.dirname(dir);
         await this.cleanEmptyDir(parent, basePath);
       }
     } catch {
@@ -3106,117 +3157,75 @@ class SyncCoreImpl {
     }
   }
 
-  private async deleteAlternateFormats(outputDir: string, targetFilename: string): Promise<void> {
+  /**
+   * Records of what earlier syncs wrote to this destination, keyed by
+   * normalised path. Throws when the database cannot be read: callers treat
+   * that as "nothing is known to be ours" and delete nothing.
+   */
+  private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
+
+  private async loadOwnedRecords(destinationPath: string): Promise<Map<string, SyncedTrackRecord>> {
+    const getTracks = this.deps.db?.getSyncedTracksForDevice ?? getSyncedTracksForDevice;
+    const records = await Promise.resolve(getTracks(destinationPath));
+    return new Map(records.map((rec) => [normalizeOwnedPath(rec.destinationPath), rec]));
+  }
+
+  /**
+   * Paths of the same track in another audio format that a previous sync
+   * recorded for `trackId`. A file of another format with no such record is
+   * not ours and is never returned.
+   */
+  private async findOwnedAlternateFormats(
+    destinationPath: string,
+    outputDir: string,
+    targetFilename: string,
+    trackId: string,
+  ): Promise<string[]> {
+    let owned: Map<string, SyncedTrackRecord>;
+    try {
+      owned = this.ownedRecordsCache ?? (await this.loadOwnedRecords(destinationPath));
+    } catch {
+      return [];
+    }
     const baseName = targetFilename.replace(/\.[^.]+$/, '');
     const targetExt = (targetFilename.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase();
-
+    const found: string[] = [];
     for (const ext of ALL_AUDIO_EXTENSIONS) {
       if (ext === targetExt) continue;
       const altPath = `${outputDir}/${baseName}.${ext}`;
+      const rec = owned.get(normalizeOwnedPath(altPath));
+      if (rec && rec.trackId === trackId && (await this.deps.fs.exists(altPath))) {
+        found.push(altPath);
+      }
+    }
+    return found;
+  }
+
+  private async deleteOwnedFiles(paths: string[]): Promise<void> {
+    for (const p of paths) {
       try {
-        if (await this.deps.fs.exists(altPath)) {
-          await this.deps.fs.unlink(altPath);
-        }
+        await this.deps.fs.unlink(p);
       } catch {
-        // non-fatal: continue to next extension
+        // non-fatal: the old file stays next to the new one
       }
     }
   }
 
   /**
-   * Clean up .lrc sidecar files for tracks that were synced with embed mode.
-   * When switching to embed, existing .lrc files from prior syncs should be removed
-   * silently as part of the cleanup phase.
+   * Remove the sidecar .lrc files that an earlier sync wrote (exact paths taken
+   * from its records) once lyrics are embedded instead. A .lrc that no sync
+   * recorded is the user's and stays.
    */
-  private async cleanLrcFilesForEmbedMode(
-    destinationPath: string,
-    syncedBasenames: Set<string>,
-  ): Promise<void> {
-    if (syncedBasenames.size === 0) {
-      return;
-    }
-
-    // Walk the destination tree to find and remove .lrc files whose base name
-    // matches any of the synced track basenames
-    const toRemove: string[] = [];
-    await this.walkAndCleanLrc(destinationPath, syncedBasenames, toRemove);
-
-    for (const lrcPath of toRemove) {
+  private async cleanLrcFilesForEmbedMode(lrcPaths: string[]): Promise<void> {
+    for (const lrcPath of lrcPaths) {
       try {
-        await this.deps.fs.unlink(lrcPath);
-        this.log.debug(`Removed stale LRC: ${scrubPath(lrcPath)}`);
+        if (await this.deps.fs.exists(lrcPath)) {
+          await this.deps.fs.unlink(lrcPath);
+          this.log.debug(`Removed stale LRC: ${scrubPath(lrcPath)}`);
+        }
       } catch {
         /* non-fatal */
       }
-    }
-  }
-
-  private async walkAndCleanLrc(
-    dir: string,
-    basenames: Set<string>,
-    toRemove: string[],
-  ): Promise<void> {
-    try {
-      const entries = await this.deps.fs.readdir(dir);
-      for (const entry of entries) {
-        const fullPath = `${dir}/${entry}`;
-        try {
-          const isDir = await this.deps.fs.isDirectory(fullPath);
-          // Also check if it's an "implicit" directory (has files under it but not explicitly marked)
-          const fsAny = this.deps.fs as unknown as Record<string, unknown>;
-          const isImplicitDir =
-            !isDir &&
-            typeof fsAny.__isImplicitDir === 'function' &&
-            fsAny.__isImplicitDir(fullPath);
-          if (isDir || isImplicitDir) {
-            // Recurse into directory (explicit or implicit)
-            await this.walkAndCleanLrc(fullPath, basenames, toRemove);
-          } else if (entry.toLowerCase().endsWith('.lrc')) {
-            const baseName = entry.replace(/\.lrc$/i, '');
-            if (basenames.has(baseName)) {
-              toRemove.push(fullPath);
-            }
-          }
-        } catch {
-          /* skip unreadable entries */
-        }
-      }
-    } catch {
-      /* ignore inaccessible directories */
-    }
-  }
-
-  /**
-   * Detect and remove orphaned .lrc files in a directory.
-   * An orphaned LRC has no corresponding audio file (same base name, different extension).
-   */
-  private async cleanOrphanedLrcFiles(dir: string): Promise<void> {
-    try {
-      const entries = await this.deps.fs.readdir(dir);
-      const lrcFiles = entries.filter((e) => e.toLowerCase().endsWith('.lrc'));
-
-      for (const lrcFile of lrcFiles) {
-        const baseName = lrcFile.replace(/\.lrc$/i, '');
-        const audioExtensions = ALL_AUDIO_EXTENSIONS;
-
-        // Check if any audio file with the same base name exists
-        const hasAudio = audioExtensions.some(
-          (ext) =>
-            entries.includes(`${baseName}.${ext}`) ||
-            entries.includes(`${baseName}.${ext.toUpperCase()}`),
-        );
-
-        if (!hasAudio) {
-          try {
-            await this.deps.fs.unlink(`${dir}/${lrcFile}`);
-            this.log.debug(`Removed orphaned LRC: ${scrubPath(`${dir}/${lrcFile}`)}`);
-          } catch {
-            /* non-fatal */
-          }
-        }
-      }
-    } catch {
-      /* ignore errors during cleanup */
     }
   }
 
@@ -3747,7 +3756,7 @@ export interface SyncCore {
     itemIds: string[],
     itemTypes: Map<string, ItemType>,
     destinationPath: string,
-  ): Promise<{ removed: number; errors: string[] }>;
+  ): Promise<{ removed: number; errors: string[]; removedTrackIds: string[] }>;
   testConnection(): Promise<{ success: boolean; error?: string }>;
   analyzeDiff(
     itemIds: string[],
