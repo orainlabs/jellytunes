@@ -97,6 +97,37 @@ const mockTracks: TrackInfo[] = [
   },
 ];
 
+/**
+ * Records of files an earlier sync wrote under `dest` for the given tracks, laid
+ * out like the server (the tests use a server root of `/music/`). removeItems
+ * only deletes files that have such a record.
+ */
+function recordsFor(
+  dest: string,
+  tracks: Array<{ id: string; path: string }>,
+  overrides: Record<string, unknown> = {},
+) {
+  const seen = new Set<string>();
+  const unique = tracks.filter((t) => !seen.has(t.id) && seen.add(t.id));
+  const records = unique.map((t, i) => ({
+    id: i + 1,
+    deviceId: 1,
+    itemId: 'album-1',
+    trackId: t.id,
+    destinationPath: `${dest}/${t.path.replace(/^\/music\//, '')}`,
+    fileSize: 100,
+    metadataHash: null,
+    coverArtMode: 'embed',
+    lyricsMode: 'off',
+    encodedBitrate: null,
+    serverPath: t.path,
+    serverRootPath: '/music/',
+    syncedAt: '2026-01-01 00:00:00',
+    ...overrides,
+  }));
+  return { getSyncedTracksForDevice: () => records as never };
+}
+
 function createMockDeps(overrides?: Partial<SyncDependencies>): SyncDependencies {
   return {
     api: createMockApiClient({
@@ -4281,6 +4312,10 @@ describe('removeItems', () => {
         api: mockApi,
         fs: failingFs as any,
         converter: createMockConverter(),
+        db: recordsFor('/music', [
+          { id: 'track-1', path: '/music/Artist/Album/track-1.mp3' },
+          { id: 'track-2', path: '/music/Artist/Album/track-2.mp3' },
+        ]),
       };
 
       const core = createTestSyncCore(configWithServerRoot, deps);
@@ -4407,6 +4442,7 @@ describe('removeItems', () => {
         api: mockApi,
         fs: mockFs,
         converter: createMockConverter(),
+        db: recordsFor('/music', [{ id: 'track-lone', path: '/music/Artist/Lone Track.mp3' }]),
       };
 
       const core = createTestSyncCore(configWithServerRoot, deps);
@@ -4473,6 +4509,7 @@ describe('removeItems', () => {
         api: mockApi,
         fs: trackingFs as any,
         converter: createMockConverter(),
+        db: recordsFor('/music', [{ id: 'track-1', path: '/music/Artist/Track.mp3' }]),
       };
 
       const core = createTestSyncCore(configWithServerRoot, deps);
@@ -4548,6 +4585,7 @@ describe('removeItems', () => {
         api: mockApi,
         fs: mockFs as any,
         converter: createMockConverter(),
+        db: recordsFor('/music', [{ id: 'shared-track', path: '/music/Artist/Shared.mp3' }]),
       };
 
       const core = createTestSyncCore(configWithServerRoot, deps);
@@ -5041,7 +5079,14 @@ describe('removeItems cover.jpg cleanup (AC-3)', () => {
       getItem: async (_id: string) => ({ id: _id, name: 'Album', type: 'Album' }),
     });
 
-    const deps: SyncDependencies = { api: mockApi, fs: mockFs, converter: createMockConverter() };
+    const deps: SyncDependencies = {
+      api: mockApi,
+      fs: mockFs,
+      converter: createMockConverter(),
+      db: recordsFor('/mnt/usb', [{ id: 'track-1', path: '/music/Artist/Album/track.mp3' }], {
+        coverArtMode: 'companion',
+      }),
+    };
     const core = createTestSyncCore(removeConfig, deps);
 
     await core.removeItems(['album-1'], new Map([['album-1', 'album' as ItemType]]), '/mnt/usb');
@@ -6637,6 +6682,7 @@ describe('cleanEmptyDir', () => {
           getTracksForItems: async () => ({ tracks: duplicateTracks, errors: [] }),
         }),
         fs: mockFs as any,
+        db: recordsFor('/music', duplicateTracks),
       });
       // Config with serverRootPath so path resolution works (getOutputDir strips root)
       const configWithServerRoot: SyncConfig = {

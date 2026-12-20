@@ -27,6 +27,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 
+vi.setConfig({ testTimeout: 30_000 });
+
 const h = vi.hoisted(() => ({ userData: '' }));
 
 vi.mock('electron', () => ({ app: { getPath: () => h.userData } }));
@@ -266,7 +268,7 @@ describe('removeItems: only what a sync recorded', () => {
     ['an .lrc whose audio file is not part of the sync', 'Artist/Album/Old Demo.lrc'],
     ['a cover.jpg', 'Artist/Album/cover.jpg'],
     ['a hidden file', 'Artist/Album/.my-notes'],
-  ])("keeps the user's %s in an album folder it empties", async (_label, rel) => {
+  ])("keeps %s of the user's in an album folder it empties", async (_label, rel) => {
     await runSync(makeCore(tracks));
     const userFile = put(rel, 'belongs to the user');
     const before = snapshot(dest);

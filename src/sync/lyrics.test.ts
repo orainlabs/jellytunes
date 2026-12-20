@@ -40,6 +40,30 @@ const validConfig: SyncConfig = {
 };
 
 // Helper to create test dependencies (reused across tests)
+/** A record of a file an earlier sync wrote to the destination. */
+function syncedRecord(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 1,
+    deviceId: 1,
+    itemId: 'album-1',
+    trackId: 'track-1',
+    destinationPath: '/music/Artist/Album/track.mp3',
+    fileSize: 100,
+    metadataHash: null,
+    coverArtMode: 'embed',
+    lyricsMode: 'lrc',
+    encodedBitrate: null,
+    serverPath: '/music/Artist/Album/track.mp3',
+    serverRootPath: '/music/',
+    syncedAt: '2026-01-01 00:00:00',
+    ...overrides,
+  };
+}
+
+function dbWith(...records: ReturnType<typeof syncedRecord>[]) {
+  return { getSyncedTracksForDevice: () => records as never };
+}
+
 function createTestDeps(overrides?: Partial<SyncDependencies>) {
   return {
     api: createMockApiClient(),
@@ -599,7 +623,7 @@ describe('removeItems cleans up LRC sidecars', () => {
       return [];
     };
 
-    const deps = createTestDeps({ api: mockApi, fs: mockFs });
+    const deps = createTestDeps({ api: mockApi, fs: mockFs, db: dbWith(syncedRecord()) });
     const core = createTestSyncCore(configWithServerRoot, deps);
 
     const result = await core.removeItems(
@@ -615,7 +639,7 @@ describe('removeItems cleans up LRC sidecars', () => {
     expect(mockFs.__getFile('/music/Artist/Album/track.mp3')).toBeUndefined();
   });
 
-  it('AC-7: detects and removes orphaned .lrc files after removing audio', async () => {
+  it('AC-7: removes the sidecar of a removed track but keeps an .lrc no sync wrote', async () => {
     const mockApi = createMockApiClient();
     mockApi.getTracksForItems = vi.fn().mockResolvedValue({
       tracks: [
@@ -651,7 +675,7 @@ describe('removeItems cleans up LRC sidecars', () => {
       return [];
     };
 
-    const deps = createTestDeps({ api: mockApi, fs: mockFs });
+    const deps = createTestDeps({ api: mockApi, fs: mockFs, db: dbWith(syncedRecord()) });
     const core = createTestSyncCore(configWithServerRoot, deps);
 
     const result = await core.removeItems(
@@ -662,61 +686,11 @@ describe('removeItems cleans up LRC sidecars', () => {
 
     // Verify track was removed
     expect(result.removed).toBeGreaterThan(0);
-    // Verify orphaned LRC was removed
-    expect(mockFs.__getFile('/music/Artist/Album/orphan.lrc')).toBeUndefined();
+    // An .lrc that no sync recorded is the user's and stays
+    expect(mockFs.__getFile('/music/Artist/Album/orphan.lrc')).toBeDefined();
     // Verify legitimate LRC (with corresponding audio) is also removed when audio is deleted
     // (since removeItems deletes both the audio and its companion .lrc sidecar)
     expect(mockFs.__getFile('/music/Artist/Album/track.lrc')).toBeUndefined();
-  });
-
-  it('AC-7b: legitimate .lrc files survive when audio files remain', async () => {
-    // This verifies cleanOrphanedLrcFiles does NOT delete .lrc files that have
-    // corresponding audio files (track.mp3 exists → track.lrc survives)
-    const mockApi = createMockApiClient();
-    mockApi.getTracksForItems = vi.fn().mockResolvedValue({
-      tracks: [
-        {
-          id: 'track-1',
-          name: 'Track',
-          album: 'Album',
-          artists: ['Artist'],
-          path: '/music/Artist/Album/track.mp3',
-          format: 'mp3',
-          size: 100,
-        },
-      ],
-      errors: [],
-    });
-    mockApi.getItem = vi
-      .fn()
-      .mockResolvedValue({ id: 'album-1', name: 'Album', type: 'MusicAlbum' });
-    mockApi.getAlbumTracks = vi.fn().mockResolvedValue([]);
-
-    const mockFs = createMockFileSystem() as any;
-    // Simulate existing audio and its companion LRC
-    mockFs.__setFile('/music/Artist/Album/track.mp3', Buffer.from('audio'));
-    mockFs.__setFile('/music/Artist/Album/track.lrc', Buffer.from('[00:00]lyrics'));
-    // Simulate orphaned LRC file (no corresponding audio)
-    mockFs.__setFile('/music/Artist/Album/orphan.lrc', Buffer.from('[00:00]orphan lyrics'));
-    // Mock readdir - no M3U8 files
-    mockFs.readdir = async (path: string) => {
-      if (path === '/music') return []; // No M3U8 files
-      if (path === '/music/Artist/Album') {
-        return ['track.mp3', 'track.lrc', 'orphan.lrc'];
-      }
-      return [];
-    };
-
-    const deps = createTestDeps({ api: mockApi, fs: mockFs });
-    const core = createTestSyncCore(configWithServerRoot, deps) as any;
-
-    // Call cleanOrphanedLrcFiles directly on the directory
-    await core.cleanOrphanedLrcFiles('/music/Artist/Album');
-
-    // Verify track.lrc survives (has corresponding audio file)
-    expect(mockFs.__getFile('/music/Artist/Album/track.lrc')).toBeDefined();
-    // Verify orphaned LRC was removed (no corresponding audio file)
-    expect(mockFs.__getFile('/music/Artist/Album/orphan.lrc')).toBeUndefined();
   });
 });
 
@@ -1351,7 +1325,12 @@ describe('embed mode cleans up prior LRC files — AC-2', () => {
     const mockConverter = createMockConverter();
     mockConverter.embedLyrics = embedLyricsSpy;
 
-    const deps = createTestDeps({ api: mockApi, fs: mockFs, converter: mockConverter });
+    const deps = createTestDeps({
+      api: mockApi,
+      fs: mockFs,
+      converter: mockConverter,
+      db: dbWith(syncedRecord()),
+    });
     const core = createTestSyncCore(configWithServerRoot, deps);
 
     // Sync with embed mode — .lrc from prior sync should be removed
@@ -1407,7 +1386,12 @@ describe('embed mode cleans up prior LRC files — AC-2', () => {
     const mockConverter = createMockConverter();
     mockConverter.embedLyrics = vi.fn().mockResolvedValue({ success: true });
 
-    const deps = createTestDeps({ api: mockApi, fs: mockFs, converter: mockConverter });
+    const deps = createTestDeps({
+      api: mockApi,
+      fs: mockFs,
+      converter: mockConverter,
+      db: dbWith(syncedRecord()),
+    });
     const core = createTestSyncCore(configWithServerRoot, deps);
 
     const result = await core.sync({
