@@ -1,0 +1,54 @@
+name: Bug report
+description: Report a bug to help us improve JellyTunes
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The log can contain server addresses and file names: read it and remove anything private before you post it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click on '...'
+        3. See the error
+  - type: input
+    id: version
+    attributes:
+      label: JellyTunes version
+      placeholder: e.g. 0.7.2
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: e.g. macOS 15.2, Windows 11, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: jellyfin
+    attributes:
+      label: Jellyfin server version
+      placeholder: e.g. 10.11.11
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and file system
+      placeholder: e.g. USB drive, exFAT
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: 'About > Open log folder, then paste the relevant lines. Check them for private data first.'
+      render: text
