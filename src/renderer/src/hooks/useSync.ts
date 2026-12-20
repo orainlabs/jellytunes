@@ -75,6 +75,8 @@ export function useSync({
   const [syncSuccessData, setSyncSuccessData] = useState<{
     tracksCopied: number;
     tracksSkipped: number;
+    /** Files of the user's that were left as they were. */
+    keptExisting?: number;
     tracksRetagged: number;
     lyricsAdded?: number;
     removed: number;
@@ -271,6 +273,7 @@ export function useSync({
         setSyncSuccessData({
           tracksCopied: result.tracksCopied,
           tracksSkipped: result.tracksSkipped ?? 0,
+          keptExisting: (result.tracksKeptExisting ?? 0) + (result.playlistsKeptExisting ?? 0),
           tracksRetagged: result.tracksRetagged ?? 0,
           lyricsAdded: result.lyricsAdded,
           removed: removedCount,
@@ -307,6 +310,7 @@ export function useSync({
           setSyncSuccessData({
             tracksCopied: result.tracksCopied,
             tracksSkipped: result.tracksSkipped ?? 0,
+            keptExisting: (result.tracksKeptExisting ?? 0) + (result.playlistsKeptExisting ?? 0),
             tracksRetagged: result.tracksRetagged ?? 0,
             lyricsAdded: result.lyricsAdded,
             removed: removedCount,

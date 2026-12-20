@@ -717,6 +717,7 @@ function AppConnected({
         <SyncSuccessModal
           tracksCopied={sync.syncSuccessData.tracksCopied}
           tracksSkipped={sync.syncSuccessData.tracksSkipped}
+          keptExisting={sync.syncSuccessData.keptExisting}
           tracksRetagged={sync.syncSuccessData.tracksRetagged}
           lyricsAdded={sync.syncSuccessData.lyricsAdded}
           removed={sync.syncSuccessData.removed}

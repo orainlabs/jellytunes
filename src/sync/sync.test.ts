@@ -123,6 +123,9 @@ function recordsFor(
     serverPath: t.path,
     serverRootPath: '/music/',
     syncedAt: '2026-01-01 00:00:00',
+    writtenSize: null,
+    lrcWrittenSize: null,
+    coverWrittenSize: null,
     ...overrides,
   }));
   return { getSyncedTracksForDevice: () => records as never };
@@ -3228,6 +3231,9 @@ describe('stale artifact cleanup (companion→embed, file→embed)', () => {
       serverPath: '/music/Artist/Album/track.mp3',
       serverRootPath: null,
       syncedAt: new Date().toISOString(),
+      writtenSize: null,
+      lrcWrittenSize: null,
+      coverWrittenSize: null,
       ...overrides,
     } as import('../main/database').SyncedTrackRecord;
   }
@@ -3247,6 +3253,7 @@ describe('stale artifact cleanup (companion→embed, file→embed)', () => {
         trackId: 'track-comp',
         destinationPath: '/mnt/usb/Artist/Album/track-comp.mp3',
         coverArtMode: 'companion',
+        coverWrittenSize: 10,
         metadataHash: '1d68c7ded0780462',
       });
 
@@ -3378,6 +3385,7 @@ describe('stale artifact cleanup (companion→embed, file→embed)', () => {
         trackId: 'track-a',
         destinationPath: '/mnt/usb/Artist/AlbumA/track-a.mp3',
         coverArtMode: 'companion',
+        coverWrittenSize: 10,
       });
 
       vi.mocked(getSyncedTracksForDevice).mockReturnValue([companionRecord] as any);
@@ -3446,6 +3454,7 @@ describe('stale artifact cleanup (companion→embed, file→embed)', () => {
         trackId: 'track-comp',
         destinationPath: '/mnt/usb/Artist/Album/track-comp.mp3',
         coverArtMode: 'companion',
+        coverWrittenSize: 10,
       });
       const embedRecord = makeSyncedRecord({
         trackId: 'track-embed',
@@ -3525,6 +3534,7 @@ describe('stale artifact cleanup (companion→embed, file→embed)', () => {
         trackId: 'track-lrc',
         destinationPath: '/mnt/usb/Artist/Album/track.mp3',
         lyricsMode: 'lrc',
+        lrcWrittenSize: 20,
       });
 
       // Return lrc record from DB so cleanup adds its basename to syncedBasenames
@@ -3626,6 +3636,7 @@ describe('stale artifact cleanup (companion→embed, file→embed)', () => {
         trackId: 'track-lrc',
         destinationPath: '/mnt/usb/Artist/Album/track.mp3',
         lyricsMode: 'lrc',
+        lrcWrittenSize: 16,
       });
       vi.mocked(getSyncedTracksForDevice).mockReturnValue([lrcRecord] as any);
       mockGetSyncedTracksForItem.mockReturnValue([lrcRecord] as any);
@@ -3713,6 +3724,7 @@ describe('stale artifact cleanup (companion→embed, file→embed)', () => {
         trackId: 'track-comp',
         destinationPath: '/mnt/usb/Artist/Album/track-comp.mp3',
         coverArtMode: 'companion',
+        coverWrittenSize: 10,
         metadataHash: '1d68c7ded0780462',
       });
 
@@ -3849,6 +3861,7 @@ describe('stale artifact cleanup (companion→embed, file→embed)', () => {
         trackId: 'track-comp',
         destinationPath: '/mnt/usb/Artist/Album/track-comp.mp3',
         coverArtMode: 'companion',
+        coverWrittenSize: 10,
         lyricsMode: 'off',
       });
       const lrcRecord = makeSyncedRecord({
@@ -3856,6 +3869,7 @@ describe('stale artifact cleanup (companion→embed, file→embed)', () => {
         destinationPath: '/mnt/usb/Artist/Album/track-lrc.mp3',
         coverArtMode: 'embed',
         lyricsMode: 'lrc',
+        lrcWrittenSize: 20,
       });
 
       vi.mocked(getSyncedTracksForDevice).mockReturnValue([companionRecord, lrcRecord] as any);
@@ -4355,11 +4369,11 @@ describe('removeItems', () => {
       // → relative path = 'Artist/Shared Track.mp3'
       mockFs.__setFile(
         '/music/Pop Hits.m3u8',
-        Buffer.from('#EXTM3U\n#EXTINF:-1,Shared Track\nArtist/Shared Track.mp3\n'),
+        Buffer.from('#EXTM3U\n#JELLYTUNES\n#EXTINF:-1,Shared Track\nArtist/Shared Track.mp3\n'),
       );
       mockFs.__setFile(
         '/music/Rock Classics.m3u8',
-        Buffer.from('#EXTM3U\n#EXTINF:-1,Shared Track\nArtist/Shared Track.mp3\n'),
+        Buffer.from('#EXTM3U\n#JELLYTUNES\n#EXTINF:-1,Shared Track\nArtist/Shared Track.mp3\n'),
       );
       mockFs.__setFile('/music/Artist/Shared Track.mp3', Buffer.alloc(5000000));
 
@@ -4417,7 +4431,7 @@ describe('removeItems', () => {
       // relative path = getRelativePath('/music/Artist/Lone Track.mp3', '/music/') = 'Artist/Lone Track.mp3'
       mockFs.__setFile(
         '/music/Solo Playlist.m3u8',
-        Buffer.from('#EXTM3U\n#EXTINF:-1,Lone Track\nArtist/Lone Track.mp3\n'),
+        Buffer.from('#EXTM3U\n#JELLYTUNES\n#EXTINF:-1,Lone Track\nArtist/Lone Track.mp3\n'),
       );
       mockFs.__setFile('/music/Artist/Lone Track.mp3', Buffer.alloc(5000000));
 
@@ -4475,7 +4489,7 @@ describe('removeItems', () => {
       // relative path = 'Artist/Track.mp3'
       mockFs.__setFile(
         '/music/Test Playlist.m3u8',
-        Buffer.from('#EXTM3U\n#EXTINF:-1,Track\nArtist/Track.mp3\n'),
+        Buffer.from('#EXTM3U\n#JELLYTUNES\n#EXTINF:-1,Track\nArtist/Track.mp3\n'),
       );
       mockFs.__setFile('/music/Artist/Track.mp3', Buffer.alloc(3000000));
 
@@ -4544,11 +4558,11 @@ describe('removeItems', () => {
       // relative path = 'Artist/Shared.mp3'
       mockFs.__setFile(
         '/music/Playlist A.m3u8',
-        Buffer.from('#EXTM3U\n#EXTINF:-1,Shared\nArtist/Shared.mp3\n'),
+        Buffer.from('#EXTM3U\n#JELLYTUNES\n#EXTINF:-1,Shared\nArtist/Shared.mp3\n'),
       );
       mockFs.__setFile(
         '/music/Playlist B.m3u8',
-        Buffer.from('#EXTM3U\n#EXTINF:-1,Shared\nArtist/Shared.mp3\n'),
+        Buffer.from('#EXTM3U\n#JELLYTUNES\n#EXTINF:-1,Shared\nArtist/Shared.mp3\n'),
       );
       mockFs.__setFile('/music/Artist/Shared.mp3', Buffer.alloc(5000000));
 
@@ -4661,6 +4675,7 @@ describe('cleanCoverFilesForNonCompanionMode', () => {
           fileSize: 100,
           metadataHash: null,
           coverArtMode: 'companion',
+          coverWrittenSize: 5000,
           encodedBitrate: '192k',
           serverPath: '/music/Artist/Album/track.mp3',
           serverRootPath: '/music/',
@@ -4723,6 +4738,7 @@ describe('cleanCoverFilesForNonCompanionMode', () => {
           fileSize: 100,
           metadataHash: null,
           coverArtMode: 'companion',
+          coverWrittenSize: 5000,
           encodedBitrate: '192k',
           serverPath: '/music/Artist/Album/track.mp3',
           serverRootPath: '/music/',
@@ -4832,6 +4848,7 @@ describe('cleanCoverFilesForNonCompanionMode', () => {
           fileSize: 100,
           metadataHash: null,
           coverArtMode: 'companion',
+          coverWrittenSize: 5000,
           encodedBitrate: '192k',
           serverPath: '/music/Artist/Album/track.mp3',
           serverRootPath: '/music/',
@@ -5033,8 +5050,8 @@ describe('strip embed cover when switching to companion mode (AC-2)', () => {
       serverPath: '/music/Artist/Album/track.mp3',
       serverRootPath: '/music/',
     };
-    vi.mocked(getSyncedTracksForDevice).mockReturnValueOnce([existingRecord] as any);
-    vi.mocked(getSyncedTracksForItem).mockReturnValueOnce([existingRecord] as any);
+    vi.mocked(getSyncedTracksForDevice).mockReturnValue([existingRecord] as any);
+    vi.mocked(getSyncedTracksForItem).mockReturnValue([existingRecord] as any);
 
     await core.sync({
       itemIds: ['album-1'],
@@ -5085,6 +5102,7 @@ describe('removeItems cover.jpg cleanup (AC-3)', () => {
       converter: createMockConverter(),
       db: recordsFor('/mnt/usb', [{ id: 'track-1', path: '/music/Artist/Album/track.mp3' }], {
         coverArtMode: 'companion',
+        coverWrittenSize: 5000,
       }),
     };
     const core = createTestSyncCore(removeConfig, deps);
@@ -6457,6 +6475,9 @@ describe('cleanEmptyDir', () => {
                 serverPath: serverPath ?? null,
                 serverRootPath: serverRootPath ?? null,
                 lyricsMode,
+                writtenSize: null,
+                lrcWrittenSize: null,
+                coverWrittenSize: null,
                 syncedAt: new Date().toISOString(),
               });
             }
@@ -7673,7 +7694,11 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
     const record = existingRecord({
       destinationPath: OLD_PATH,
     });
-    vi.mocked(getSyncedTracksForDevice).mockReturnValue([record] as any);
+    // The file at the new path is one an earlier sync wrote (a record for that
+    // exact path), so it is ours to take over. Without such a record it would be
+    // left alone: see the next test.
+    const fileAtNewPath = existingRecord({ trackId: 'older-id', destinationPath: NEW_PATH });
+    vi.mocked(getSyncedTracksForDevice).mockReturnValue([record, fileAtNewPath] as any);
     vi.mocked(getSyncedTracksForItem).mockReturnValue([record] as any);
 
     const core = createTestSyncCore(validConfig, deps);
@@ -7703,6 +7728,41 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
       expect.any(String),
       'off',
     );
+  });
+
+  it('AC2a (kept): audio already at the new path that no sync wrote is left alone', async () => {
+    vi.mocked(upsertSyncedTrack).mockClear();
+    const downloadSpy = vi.fn();
+    const fsMock = createMockFileSystem();
+    const NEW_PATH = '/music/music/Artist/Album 2/track.mp3';
+    fsMock.__setDirectory?.('/music/music/Artist/Album 2');
+    fsMock.writeFile(NEW_PATH, Buffer.from('the user put this here'));
+    const deps = createMockDeps({
+      api: createMockApiClient({
+        getTracksForItems: async () => ({
+          tracks: [makeTrack({ path: '/music/Artist/Album 2/track.mp3' })],
+          errors: [],
+        }),
+        downloadItem: downloadSpy,
+      }),
+      fs: fsMock,
+    });
+    const record = existingRecord({ destinationPath: '/music/music/Artist/Album 1/track.mp3' });
+    vi.mocked(getSyncedTracksForDevice).mockReturnValue([record] as any);
+    vi.mocked(getSyncedTracksForItem).mockReturnValue([record] as any);
+
+    const core = createTestSyncCore(validConfig, deps);
+    const result = await core.sync({
+      itemIds: ['album-0705'],
+      itemTypes: new Map([['album-0705', 'album' as ItemType]]),
+      destinationPath: '/music',
+      options: { convertToMp3: false },
+    });
+
+    expect(downloadSpy).not.toHaveBeenCalled();
+    expect(vi.mocked(upsertSyncedTrack)).not.toHaveBeenCalled();
+    expect(result.tracksKeptExisting).toBe(1);
+    expect((await fsMock.readFile(NEW_PATH)).toString()).toBe('the user put this here');
   });
 
   it('AC2b: pathChanged with audio at OLD path renames to new path and updates DB', async () => {

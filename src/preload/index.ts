@@ -98,6 +98,8 @@ const api = {
     success: boolean;
     tracksCopied: number;
     tracksSkipped: number;
+    tracksKeptExisting?: number;
+    playlistsKeptExisting?: number;
     tracksRetagged?: number;
     lyricsAdded?: number;
     tracksFailed: string[];

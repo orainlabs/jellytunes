@@ -1105,6 +1105,8 @@ ipcMain.handle('sync:start2', async (_event, options) => {
       success: result.success,
       tracksCopied: result.tracksCopied,
       tracksSkipped: result.tracksSkipped,
+      tracksKeptExisting: result.tracksKeptExisting,
+      playlistsKeptExisting: result.playlistsKeptExisting,
       tracksRetagged: result.tracksRetagged,
       lyricsAdded: result.lyricsAdded,
       tracksFailed: result.tracksFailed,

@@ -82,11 +82,29 @@ function createMockDeps(): any {
 
 describe('ORAIN-0766 — itemsSkipped counter on up-to-date tracks', () => {
   it('AC3 — counts a track as skipped when its file is already on disk with matching size', async () => {
-    // No synced record, file pre-seeded at the resolved destination.
-    // sync-core.ts:1409 hits `if (await fs.exists(outputPath))` and falls
-    // through to the size-match branch at line 1426 which returns
-    // { processed: true, skipped: true }.
-    vi.mocked(getSyncedTracksForDevice).mockReturnValue([]);
+    // The file is pre-seeded at the resolved destination and a sync wrote it
+    // (a record for that exact path, under an older track id): it is ours, and
+    // the size-match branch returns { processed: true, skipped: true }.
+    vi.mocked(getSyncedTracksForDevice).mockReturnValue([
+      {
+        id: 1,
+        deviceId: 1,
+        itemId: 'album-1',
+        trackId: 'an-older-id',
+        destinationPath: '/mnt/usb/music/Artist One/Album One/track-up-to-date.mp3',
+        fileSize: 5_000_000,
+        metadataHash: 'x',
+        coverArtMode: 'embed',
+        lyricsMode: 'off',
+        encodedBitrate: null,
+        serverPath: null,
+        serverRootPath: null,
+        syncedAt: '2026-01-01 00:00:00',
+        writtenSize: null,
+        lrcWrittenSize: null,
+        coverWrittenSize: null,
+      },
+    ] as never);
 
     const deps = createMockDeps();
     // resolveSyncOptions defaults preserveStructure=true → outputDir is
