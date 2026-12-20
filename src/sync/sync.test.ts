@@ -7872,7 +7872,11 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
     // The sync engine must catch this and call copyOrConvertTrack to fulfil
     // the move, otherwise the DB ends up referencing a path where the file
     // was never placed.
+    // Only the move of an existing file fails; the final rename of a freshly
+    // written temporary name (`.jtp-*`) stays on one device and works.
+    const origRename2b = fsMock.rename.bind(fsMock);
     fsMock.rename = vi.fn(async (_src: string, _dst: string) => {
+      if (_src.includes('.jtp-')) return origRename2b(_src, _dst);
       renameSpy(_src, _dst);
       throw new Error('EXDEV: cross-device link not permitted');
     });
@@ -7950,7 +7954,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
     });
     const origRename = fsMock.rename.bind(fsMock);
     fsMock.rename = vi.fn(async (src: string, dst: string) => {
-      renameSpy(src, dst);
+      if (!src.includes('.jtp-')) renameSpy(src, dst);
       return origRename(src, dst);
     });
 

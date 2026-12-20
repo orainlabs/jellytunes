@@ -88,7 +88,7 @@ function makeMp3Tracks(n: number): TrackInfo[] {
   return Array.from({ length: n }, (_, i) => ({
     id: `m${i + 1}`,
     name: `MP3 ${i + 1}`,
-    path: `/lib/album/${i + 1}.mp3`,
+    path: `/lib/album/m${i + 1}.mp3`,
     format: 'mp3',
     bitrate: 320_000,
     size: 8_000_000,

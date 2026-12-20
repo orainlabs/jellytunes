@@ -5,6 +5,7 @@
  * Pure functions with dependency injection for testing.
  */
 
+import { partTempPath } from './part-name';
 import path from 'path';
 import type { TrackInfo, DestinationValidation, TrackMetadata, SyncLogger } from './types';
 import { resolveFFmpegPath, resolveFFprobePath } from './ffmpeg-path';
@@ -235,6 +236,16 @@ export function createNodeFileSystem(): FileSystem {
 }
 
 /**
+ * The sync writes every file under a hidden temporary name (`.jtp-*`) before
+ * renaming it. A mocked converter reports success without writing anything, so
+ * the in-memory file system treats that temporary output as a one-byte file.
+ * Real converters are covered by tests that use the real file system.
+ */
+function stubbedConverterOutput(path: string): Buffer | undefined {
+  return /[\\/]\.jtp-/.test(path) ? Buffer.from('x') : undefined;
+}
+
+/**
  * Mock filesystem for testing
  */
 export function createMockFileSystem(overrides?: Partial<FileSystem>): FileSystem {
@@ -266,7 +277,7 @@ export function createMockFileSystem(overrides?: Partial<FileSystem>): FileSyste
     },
 
     stat: async (path: string) => {
-      const data = files.get(path);
+      const data = files.get(path) ?? stubbedConverterOutput(path);
       if (!data) throw new Error(`File not found: ${path}`);
       return {
         size: data.length,
@@ -280,7 +291,7 @@ export function createMockFileSystem(overrides?: Partial<FileSystem>): FileSyste
     },
 
     rename: async (source: string, destination: string) => {
-      const data = files.get(source);
+      const data = files.get(source) ?? stubbedConverterOutput(source);
       if (data === undefined) throw new Error(`rename: source not found: ${source}`);
       files.set(destination, Buffer.from(data));
       files.delete(source);
@@ -428,18 +439,34 @@ export interface AudioConverter {
 }
 
 /**
- * Move a file from src to dest, handling cross-device boundaries (EXDEV).
+ * Move a file from src to dest, replacing dest if it exists.
  * `fs.renameSync` is atomic but fails with EXDEV when src and dest are on different
- * devices (e.g. macOS temp dir → USB drive). Falls back to copy + unlink in that case.
+ * devices (e.g. macOS temp dir → USB drive). In that case the file is first copied
+ * to a hidden temporary name next to dest, its size is checked, and only then
+ * renamed over dest: a full disk or an unplugged drive can never leave a cut file
+ * under the real name, and an existing dest is untouched until the copy is whole.
  */
-function moveFileSync(src: string, dest: string): void {
+export function moveFileSync(src: string, dest: string): void {
   const fs = require('fs');
   try {
     fs.renameSync(src, dest);
   } catch (err: unknown) {
     if (err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'EXDEV') {
-      // Cross-device rename — copy then remove source
-      fs.copyFileSync(src, dest);
+      const partial = partTempPath(dest);
+      try {
+        fs.copyFileSync(src, partial);
+        if (fs.statSync(partial).size !== fs.statSync(src).size) {
+          throw new Error(`Copy to ${dest} is incomplete`);
+        }
+        fs.renameSync(partial, dest);
+      } catch (copyErr) {
+        try {
+          fs.unlinkSync(partial);
+        } catch {
+          /* nothing to clean, or already gone */
+        }
+        throw copyErr;
+      }
       try {
         fs.unlinkSync(src);
       } catch {
@@ -879,7 +906,6 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           if (code === 0 && useTempOutput) {
             // Move temp file to final destination (handles cross-device via copy+unlink)
             try {
-              fs.unlinkSync(finalOutputPath);
               moveFileSync(tempOutputPath, finalOutputPath);
             } catch (renameErr) {
               logger?.error(
@@ -1023,9 +1049,6 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
               // Only unlink original if we wrote to a different temp path
               // When useTempOutput is true: tempOutputPath is different (the temp file), keep original
               // When useTempOutput is false: outputPath IS the temp path, nothing to unlink
-              if (!useTempOutput && outputPath !== tempOutputPath) {
-                fs.unlinkSync(outputPath);
-              }
               moveFileSync(tempOutputPath, outputPath);
             } catch (cleanupError) {
               resolve({ success: false, error: `Failed to finalize lyrics: ${cleanupError}` });
@@ -1188,9 +1211,6 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         proc.on('close', (code: number) => {
           if (code === 0) {
             try {
-              if (!useTempOutput && outputPath !== tempOutputPath) {
-                fs.unlinkSync(outputPath);
-              }
               moveFileSync(tempOutputPath, outputPath);
             } catch (cleanupError) {
               resolve({ success: false, error: `Failed to finalize ReplayGain: ${cleanupError}` });

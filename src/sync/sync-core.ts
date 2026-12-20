@@ -31,6 +31,7 @@ import { randomUUID } from 'node:crypto';
 
 import { ALL_AUDIO_EXTENSIONS, CONVERT_CONCURRENCY, COPY_CONCURRENCY } from './audio-formats';
 import { buildConvertTempPath, buildCopyTrackTempPath } from './temp-path';
+import { isPartFileName, partTempPath } from './part-name';
 import { formatTrackFailed, logSyncStart, logSyncEnd, scrubPath } from '../main/log-scrub';
 import { COVER_MAX_BYTES } from './cover-image';
 import { validateAudioBody, validateDownloadSize, MAX_DOWNLOAD_BYTES } from './download-validation';
@@ -644,6 +645,25 @@ interface DownloadValidationResult {
   declaredSize: number | undefined;
 }
 
+type CopyOrConvertResult = {
+  retagged: boolean;
+  moved: boolean;
+  processed: boolean;
+  skipped: boolean;
+  lyricsAdded: number;
+  /** A file the user owns sits where we would write: left untouched. */
+  keptExisting?: boolean;
+  /** ORAIN-0740 cycle 2 (AC2): true when this track went through the
+   * FFmpeg conversion path. False for skipped, errored, or pure-copy
+   * tracks. */
+  converted: boolean;
+  error?: string;
+  /** ORAIN-0739 AC7: phase where the error originated, used by the
+   * outer loop to fill `SyncError.phase`. Defaults are inferred from
+   * the calling path so non-download errors still carry a phase. */
+  errorPhase?: SyncError['phase'];
+};
+
 class SyncCoreImpl {
   private deps: SyncDependencies;
   private log: SyncLogger;
@@ -1150,6 +1170,8 @@ class SyncCoreImpl {
       syncedByTrackId.set(rec.trackId, rec);
     }
     // Loaded once here; findOwnedAlternateFormats reads it per track.
+    this.sweptDirs = new Map();
+    this.writtenThisRun = new Map();
     this.indexOwnedRecords(allSyncedRecords);
 
     await runWithConcurrency(tracks, concurrency, async (track) => {
@@ -1722,24 +1744,71 @@ class SyncCoreImpl {
     destinationPath: string,
     trackMeta: TrackMetadata,
     options: ReturnType<typeof resolveSyncOptions>,
-  ): Promise<{
-    retagged: boolean;
-    moved: boolean;
-    processed: boolean;
-    skipped: boolean;
-    lyricsAdded: number;
-    /** A file the user owns sits where we would write: left untouched. */
-    keptExisting?: boolean;
-    /** ORAIN-0740 cycle 2 (AC2): true when this track went through the
-     * FFmpeg conversion path. False for skipped, errored, or pure-copy
-     * tracks. */
-    converted: boolean;
-    error?: string;
-    /** ORAIN-0739 AC7: phase where the error originated, used by the
-     * outer loop to fill `SyncError.phase`. Defaults are inferred from
-     * the calling path so non-download errors still carry a phase. */
-    errorPhase?: SyncError['phase'];
-  }> {
+  ): Promise<CopyOrConvertResult> {
+    // One track at a time per output path, from the first look at the path to
+    // the end of the track. Two tracks that land on one name (an FLAC and an
+    // MP3 of one folder converted to MP3) would otherwise both see it absent
+    // and both write. A path another track already wrote in this run is left
+    // alone, in either order.
+    const key = outputPath.toLowerCase();
+    const previous = this.trackChains.get(key) ?? Promise.resolve();
+    const run = previous.then(async () => {
+      const owner = this.writtenThisRun.get(key);
+      if (owner !== undefined && owner !== track.id) {
+        return {
+          retagged: false,
+          moved: false,
+          processed: true,
+          skipped: true,
+          lyricsAdded: 0,
+          converted: false,
+        };
+      }
+      const result = await this.copyOrConvertTrackNow(
+        track,
+        outputDir,
+        outputPath,
+        outputFilename,
+        willConvert,
+        coverArtMode,
+        itemId,
+        currentHash,
+        encodedBitrate,
+        destinationPath,
+        trackMeta,
+        options,
+      );
+      if (result.processed && !result.skipped && !result.error) {
+        this.writtenThisRun.set(key, track.id);
+      }
+      return result;
+    });
+    const tail = run.then(
+      () => {},
+      () => {},
+    );
+    this.trackChains.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.trackChains.get(key) === tail) this.trackChains.delete(key);
+    }
+  }
+
+  private async copyOrConvertTrackNow(
+    track: TrackInfo,
+    outputDir: string,
+    outputPath: string,
+    outputFilename: string,
+    willConvert: boolean,
+    coverArtMode: CoverArtMode,
+    itemId: string,
+    currentHash: string,
+    encodedBitrate: string | null,
+    destinationPath: string,
+    trackMeta: TrackMetadata,
+    options: ReturnType<typeof resolveSyncOptions>,
+  ): Promise<CopyOrConvertResult> {
     try {
       // A file at the output path that no sync wrote (or that changed since) is
       // the user's: keep it, record nothing, write nothing.
@@ -2255,6 +2324,95 @@ class SyncCoreImpl {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /**
+   * Remove temporary files that an earlier run left in `dir` (a drive pulled
+   * mid-write cannot clean up after itself). Once per folder per run, and only
+   * names matching the exact temporary-name pattern.
+   */
+  private sweepPartFiles(dir: string): Promise<void> {
+    let swept = this.sweptDirs.get(dir);
+    if (!swept) {
+      swept = this.doSweepPartFiles(dir);
+      this.sweptDirs.set(dir, swept);
+    }
+    return swept;
+  }
+
+  private async doSweepPartFiles(dir: string): Promise<void> {
+    let names: string[];
+    try {
+      names = await this.deps.fs.readdir(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!isPartFileName(name)) continue;
+      // Never a name this run is writing (compared without case: some drives
+      // fold it).
+      if (this.activePartPaths.has(path.join(dir, name).toLowerCase())) continue;
+      await this.deps.fs.unlink(path.join(dir, name)).catch(() => {});
+    }
+  }
+
+  /**
+   * Write a file on the destination without ever leaving a partial file under
+   * its real name: `write` fills a hidden temporary name in the same folder,
+   * the result is checked (it exists, is not empty, and matches `expectedSize`
+   * when known), and only then is it renamed over `finalPath`. On any failure
+   * the temporary file is removed and `finalPath` is left exactly as it was.
+   * The rename stays on one device, so it is atomic and never a second copy.
+   */
+  private async writeViaTempName(
+    finalPath: string,
+    write: (tempPath: string) => Promise<void>,
+    expectedSize?: number,
+  ): Promise<void> {
+    // Two tracks that end up at the same final name (an FLAC and an MP3 of one
+    // folder converted to MP3) must not rename onto each other at the same
+    // time: Windows refuses a rename over a file that was just created. One at
+    // a time per final path; the last one to finish keeps the name, as before.
+    const key = finalPath.toLowerCase();
+    const previous = this.writeChains.get(key) ?? Promise.resolve();
+    const run = previous.then(() => this.writeViaTempNameNow(finalPath, write, expectedSize));
+    const tail = run.then(
+      () => {},
+      () => {},
+    );
+    this.writeChains.set(key, tail);
+    try {
+      await run;
+    } finally {
+      if (this.writeChains.get(key) === tail) this.writeChains.delete(key);
+    }
+  }
+
+  private async writeViaTempNameNow(
+    finalPath: string,
+    write: (tempPath: string) => Promise<void>,
+    expectedSize?: number,
+  ): Promise<void> {
+    await this.sweepPartFiles(path.dirname(finalPath));
+    const tempPath = partTempPath(finalPath);
+    this.activePartPaths.add(tempPath.toLowerCase());
+    try {
+      await write(tempPath);
+      const written = await this.deps.fs.stat(tempPath);
+      if (!written.isFile || written.size === 0) {
+        throw new Error('The converter reported success but wrote no data');
+      }
+      if (expectedSize !== undefined && written.size !== expectedSize) {
+        throw new Error(`Written size ${written.size} does not match the expected ${expectedSize}`);
+      }
+      this.cancellation.throwIfCancelled();
+      await this.deps.fs.rename(tempPath, finalPath);
+    } catch (error) {
+      await this.deps.fs.unlink(tempPath).catch(() => {});
+      throw error;
+    } finally {
+      this.activePartPaths.delete(tempPath.toLowerCase());
+    }
+  }
+
   private async copyTrackFile(
     track: TrackInfo,
     outputDir: string,
@@ -2266,8 +2424,10 @@ class SyncCoreImpl {
     // ORAIN-0737 AC2: stream the download through a temp file under
     // os.tmpdir() with extension iff track.format names a known audio
     // format. Mirrors convertAndCopy and reuses buildCopyTrackTempPath so
-    // the rules don't drift. The destination USB is NEVER written with a
-    // temp file directly (no .jt-tmp-* artefacts left behind — AC4).
+    // the rules don't drift. The download is buffered in os.tmpdir(); the
+    // finished file is then written under a hidden `.jtp-*` name on the
+    // device, checked, and renamed (writeViaTempName). A failed write removes
+    // it, so no partial file ever carries the real name.
     const tmpPath = buildCopyTrackTempPath(track.format, Date.now());
     try {
       // ORAIN-0739: download + retry + stall + size + body validation in
@@ -2289,13 +2449,15 @@ class SyncCoreImpl {
             : undefined;
         const originalMeta = await this.deps.converter.readFileMetadata(tmpPath);
         const mergedMeta = mergeMetadata(originalMeta, trackMeta);
-        const result = await this.deps.converter.tagFile(
-          tmpPath,
-          outputPath,
-          mergedMeta,
-          embedCover,
-        );
-        if (!result.success) throw new Error(result.error ?? 'Tagging failed');
+        await this.writeViaTempName(outputPath, async (tempOut) => {
+          const result = await this.deps.converter.tagFile(
+            tmpPath,
+            tempOut,
+            mergedMeta,
+            embedCover,
+          );
+          if (!result.success) throw new Error(result.error ?? 'Tagging failed');
+        });
 
         if (coverArtMode === 'companion') {
           const coverBuffer = await this.getCoverArtBuffer(track.id, track.albumId, coverArtMode);
@@ -2306,7 +2468,11 @@ class SyncCoreImpl {
         // destination. Use the existing fs.read+write path so the FileSystem
         // mock (which doesn't expose a true read stream) works unchanged.
         const data = await this.deps.fs.readFile(tmpPath);
-        await this.deps.fs.writeFile(outputPath, data);
+        await this.writeViaTempName(
+          outputPath,
+          (tempOut) => this.deps.fs.writeFile(tempOut, data),
+          data.length,
+        );
       }
       return track.size ?? 0;
     } finally {
@@ -3228,7 +3394,12 @@ class SyncCoreImpl {
           lines.push(relativePath);
         }
 
-        await this.deps.fs.writeFile(m3u8Path, Buffer.from(lines.join('\n') + '\n', 'utf8'));
+        const m3u8Data = Buffer.from(lines.join('\n') + '\n', 'utf8');
+        await this.writeViaTempName(
+          m3u8Path,
+          (tempOut) => this.deps.fs.writeFile(tempOut, m3u8Data),
+          m3u8Data.length,
+        );
         this.log.info(`M3U8 written: ${safeName}.m3u8 (${lines.length - 2} tracks)`);
       } catch (error) {
         this.log.warn(
@@ -3283,6 +3454,11 @@ class SyncCoreImpl {
    * normalised path. Throws when the database cannot be read: callers treat
    * that as "nothing is known to be ours" and delete nothing.
    */
+  private sweptDirs = new Map<string, Promise<void>>();
+  private activePartPaths = new Set<string>();
+  private writeChains = new Map<string, Promise<void>>();
+  private trackChains = new Map<string, Promise<void>>();
+  private writtenThisRun = new Map<string, string>();
   private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
   private ownedByTrackId = new Map<string, SyncedTrackRecord>();
   private keptTracks = 0;
@@ -3721,7 +3897,11 @@ class SyncCoreImpl {
           return;
         }
       }
-      await this.deps.fs.writeFile(coverPath, coverBuffer);
+      await this.writeViaTempName(
+        coverPath,
+        (tempOut) => this.deps.fs.writeFile(tempOut, coverBuffer),
+        coverBuffer.length,
+      );
       this.coverOfThisRun.set(dir, coverBuffer.length);
       this.notePending(trackId, { cover: coverBuffer.length });
       this.processedCoverDirs.add(dir);
@@ -3764,7 +3944,11 @@ class SyncCoreImpl {
           }
         }
         const lrcBuffer = Buffer.from(lyrics, 'utf8');
-        await this.deps.fs.writeFile(lrcPath, lrcBuffer);
+        await this.writeViaTempName(
+          lrcPath,
+          (tempOut) => this.deps.fs.writeFile(tempOut, lrcBuffer),
+          lrcBuffer.length,
+        );
         this.notePending(track.id, { lrc: lrcBuffer.length });
         this.log.debug(`LRC file written: ${scrubPath(lrcPath)}`);
         return 1;
@@ -3887,31 +4071,33 @@ class SyncCoreImpl {
       // ORAIN-0732 AC1: FFmpeg receives -i file:<path> and can seek/sniff
       // the original format. The temp file is unlinked in the finally
       // block below.
-      const result = await this.deps.converter.convertStreamToMp3WithMeta(
-        tmpPath,
-        outputPath,
-        bitrate,
-        metadata,
-        embedCover,
-      );
-      if (!result.success) {
-        // ORAIN-0729 + ORAIN-0739 AC8: emit a diagnostic log line so the
-        // next failure does not require asking the reporter what FFmpeg
-        // received. The five AC1 fields are logged plus the three byte
-        // counts (receivedBytes vs contentLength vs declaredSize) as
-        // separate fields — this is the AC8 fix the 0.7.2 release was
-        // shipping wrong.
-        await this.logConversionFailureDiagnostic(
-          track,
+      await this.writeViaTempName(outputPath, async (tempOut) => {
+        const result = await this.deps.converter.convertStreamToMp3WithMeta(
           tmpPath,
-          downloadContentType,
-          downloadContentLength,
-          downloadResult.receivedBytes,
-          downloadResult.declaredSize,
-          result.error,
+          tempOut,
+          bitrate,
+          metadata,
+          embedCover,
         );
-        throw new Error(result.error ?? 'Conversion failed');
-      }
+        if (!result.success) {
+          // ORAIN-0729 + ORAIN-0739 AC8: emit a diagnostic log line so the
+          // next failure does not require asking the reporter what FFmpeg
+          // received. The five AC1 fields are logged plus the three byte
+          // counts (receivedBytes vs contentLength vs declaredSize) as
+          // separate fields — this is the AC8 fix the 0.7.2 release was
+          // shipping wrong.
+          await this.logConversionFailureDiagnostic(
+            track,
+            tmpPath,
+            downloadContentType,
+            downloadContentLength,
+            downloadResult.receivedBytes,
+            downloadResult.declaredSize,
+            result.error,
+          );
+          throw new Error(result.error ?? 'Conversion failed');
+        }
+      });
     } finally {
       await this.deps.fs.unlink(tmpPath).catch(() => {}); // always clean up temp
     }
