@@ -75,6 +75,7 @@ vi.mock('better-sqlite3', async () => {
 import { closeDatabase, initDatabase, getSyncedTracksForDevice } from '../main/database';
 import { createTestSyncCore, type SyncCore, type SyncDependencies } from './sync-core';
 import { createMockApiClient } from './sync-api';
+import { isPartFileName, partTempPath } from './part-name';
 import { createMockConverter, createNodeFileSystem, moveFileSync } from './sync-files';
 import type { ItemType, SyncConfig, TrackInfo } from './types';
 
@@ -192,7 +193,7 @@ function snapshot(dir: string): Map<string, string> {
 }
 
 function leftovers(dir: string): string[] {
-  return [...snapshot(dir).keys()].filter((p) => /jtpart/i.test(p));
+  return [...snapshot(dir).keys()].filter((p) => /\.jtp-/i.test(p));
 }
 
 function seedUserFiles(): Map<string, string> {
@@ -374,5 +375,124 @@ describe('moving a finished file onto another device', () => {
     expect(readFileSync(target).equals(MP3_BYTES)).toBe(true);
     expect(leftovers(dest)).toEqual([]);
     expect(existsSync(src)).toBe(false);
+  });
+});
+
+describe('temporary names', () => {
+  it('stay short: never longer than the real name needs, within the Windows limit', () => {
+    const dir = 'C:\\' + 'd'.repeat(230);
+    const final = `${dir}\\${'t'.repeat(259 - dir.length - 1 - 4)}.mp3`;
+    expect(final.length).toBeLessThanOrEqual(259);
+    const temp = partTempPath(final.replace(/\\/g, '/'));
+    expect(temp.length).toBeLessThanOrEqual(final.length);
+    expect(isPartFileName(temp.split('/').pop()!)).toBe(true);
+  });
+
+  it('are recognised only by the exact pattern', () => {
+    expect(isPartFileName('.jtp-ab12z.mp3')).toBe(true);
+    expect(isPartFileName('.jtp-ab12z.m3u8')).toBe(true);
+    expect(isPartFileName('.jtp-ab12.mp3')).toBe(false);
+    expect(isPartFileName('.jtp-ab12zz.mp3')).toBe(false);
+    expect(isPartFileName('my.jtp-ab12z.mp3')).toBe(false);
+    expect(isPartFileName('jtp-ab12z.mp3')).toBe(false);
+    expect(isPartFileName('01 Song.mp3')).toBe(false);
+  });
+});
+
+describe('leftovers of an interrupted run', () => {
+  it('are removed before the first write in a folder; similar names of the user are kept', async () => {
+    const album = join(dest, 'Artist', 'Album');
+    mkdirSync(album, { recursive: true });
+    writeFileSync(join(album, '.jtp-ab12z.mp3'), 'cut by an unplugged drive');
+    const mine = [
+      join(album, '.jtp-ab12.mp3'),
+      join(album, 'my.jtp-ab12z.mp3'),
+      join(album, '.jtp-notours-at-all.mp3'),
+      join(album, 'cover-old.jpg'),
+    ];
+    for (const f of mine) writeFileSync(f, 'user file ' + f);
+    const hashes = mine.map((f) => readFileSync(f, 'utf8'));
+
+    await setupSync(makeCore([track(1, 'mp3')]), { embedMetadata: false });
+
+    expect(existsSync(join(album, '.jtp-ab12z.mp3'))).toBe(false);
+    mine.forEach((f, i) => expect(readFileSync(f, 'utf8')).toBe(hashes[i]));
+    expect(existsSync(join(album, '01 Song 1.mp3'))).toBe(true);
+  });
+});
+
+describe('the tagger and the playlist writer', () => {
+  it('a tagFile that fails midway leaves no partial file under the real name', async () => {
+    const before = seedUserFiles();
+    const core = makeCore([track(1, 'flac')], {}, true, CONFIG, {
+      tagFile: async (_input, output) => {
+        writeFileSync(output, MP3_BYTES.subarray(0, 100));
+        return { success: false, error: 'tagger died' };
+      },
+    });
+    const result = await runSync(core, { embedMetadata: true });
+    expect(result.tracksFailed.length).toBe(1);
+    expect(existsSync(join(dest, 'Artist', 'Album', '01 Song 1.flac'))).toBe(false);
+    expect(leftovers(dest)).toEqual([]);
+    expectUserFilesUnchanged(before);
+  });
+
+  it('a cut rewrite of a playlist we wrote keeps the earlier playlist and leaves no partial file', async () => {
+    const PLAYLIST = { ids: ['pl-1'], types: new Map<string, ItemType>([['pl-1', 'playlist']]) };
+    const run = (cut: boolean) => {
+      const nodeFs = createNodeFileSystem();
+      const fs = cut
+        ? {
+            ...nodeFs,
+            writeFile: async (p: string, data: Buffer) => {
+              if (p.endsWith('.m3u8')) {
+                writeFileSync(p, data.subarray(0, 5));
+                throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+              }
+              return nodeFs.writeFile(p, data);
+            },
+          }
+        : nodeFs;
+      const api = createMockApiClient({
+        getTracksForItems: async () => ({ tracks: [track(1, 'mp3')], errors: [] }),
+        getItem: async (id) => ({ id, name: 'Mix', type: 'Playlist' }),
+        downloadItemStream: async () => {
+          const { Readable } = await import('node:stream');
+          return Readable.from([MP3_BYTES]);
+        },
+      });
+      return createTestSyncCore(CONFIG, { api, fs, converter: createMockConverter() }).sync({
+        itemIds: PLAYLIST.ids,
+        itemTypes: PLAYLIST.types,
+        destinationPath: dest,
+        options: { convertToMp3: false, embedMetadata: false, preserveStructure: true } as never,
+      });
+    };
+    await run(false);
+    const playlist = join(dest, 'Mix.m3u8');
+    const good = readFileSync(playlist);
+    await run(true);
+    expect(readFileSync(playlist).equals(good)).toBe(true);
+    expect(leftovers(dest)).toEqual([]);
+  });
+});
+
+describe('two tracks that convert to the same file name in one folder', () => {
+  it('the first one is written, the second leaves it alone, nothing is lost or cut', async () => {
+    const flac = { ...track(1, 'flac'), id: 'a1' };
+    const mp3 = {
+      ...track(1, 'mp3'),
+      id: 'b1',
+      path: '/media/music/Artist/Album/01 Song 1.mp3',
+    };
+    const result = await runSync(makeCore([flac, mp3]), {
+      convertToMp3: true,
+      embedMetadata: true,
+      bitrate: '128k',
+    });
+    expect(result.tracksFailed).toEqual([]);
+    expect(leftovers(dest)).toEqual([]);
+    const files = [...snapshot(join(dest, 'Artist', 'Album')).keys()];
+    expect(files).toEqual(['01 Song 1.mp3']);
   });
 });

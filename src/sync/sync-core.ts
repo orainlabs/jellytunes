@@ -31,6 +31,7 @@ import { randomUUID } from 'node:crypto';
 
 import { ALL_AUDIO_EXTENSIONS, CONVERT_CONCURRENCY, COPY_CONCURRENCY } from './audio-formats';
 import { buildConvertTempPath, buildCopyTrackTempPath } from './temp-path';
+import { isPartFileName, partTempPath } from './part-name';
 import { formatTrackFailed, logSyncStart, logSyncEnd, scrubPath } from '../main/log-scrub';
 import { COVER_MAX_BYTES } from './cover-image';
 import { validateAudioBody, validateDownloadSize, MAX_DOWNLOAD_BYTES } from './download-validation';
@@ -1150,6 +1151,7 @@ class SyncCoreImpl {
       syncedByTrackId.set(rec.trackId, rec);
     }
     // Loaded once here; findOwnedAlternateFormats reads it per track.
+    this.sweptDirs = new Set();
     this.indexOwnedRecords(allSyncedRecords);
 
     await runWithConcurrency(tracks, concurrency, async (track) => {
@@ -2263,16 +2265,32 @@ class SyncCoreImpl {
    * the temporary file is removed and `finalPath` is left exactly as it was.
    * The rename stays on one device, so it is atomic and never a second copy.
    */
+  /**
+   * Remove temporary files that an earlier run left in `dir` (a drive pulled
+   * mid-write cannot clean up after itself). Once per folder per run, and only
+   * names matching the exact temporary-name pattern.
+   */
+  private async sweepPartFiles(dir: string): Promise<void> {
+    if (this.sweptDirs.has(dir)) return;
+    this.sweptDirs.add(dir);
+    let names: string[];
+    try {
+      names = await this.deps.fs.readdir(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (isPartFileName(name)) await this.deps.fs.unlink(path.join(dir, name)).catch(() => {});
+    }
+  }
+
   private async writeViaTempName(
     finalPath: string,
     write: (tempPath: string) => Promise<void>,
     expectedSize?: number,
   ): Promise<void> {
-    const dir = path.dirname(finalPath);
-    const tempPath = path.join(
-      dir,
-      `.jtpart-${Date.now()}-${Math.random().toString(36).slice(2)}${path.extname(finalPath)}`,
-    );
+    await this.sweepPartFiles(path.dirname(finalPath));
+    const tempPath = partTempPath(finalPath);
     try {
       await write(tempPath);
       const written = await this.deps.fs.stat(tempPath);
@@ -2302,7 +2320,7 @@ class SyncCoreImpl {
     // os.tmpdir() with extension iff track.format names a known audio
     // format. Mirrors convertAndCopy and reuses buildCopyTrackTempPath so
     // the rules don't drift. The download is buffered in os.tmpdir(); the
-    // finished file is then written under a hidden `.jtpart-*` name on the
+    // finished file is then written under a hidden `.jtp-*` name on the
     // device, checked, and renamed (writeViaTempName). A failed write removes
     // it, so no partial file ever carries the real name.
     const tmpPath = buildCopyTrackTempPath(track.format, Date.now());
@@ -3271,7 +3289,12 @@ class SyncCoreImpl {
           lines.push(relativePath);
         }
 
-        await this.deps.fs.writeFile(m3u8Path, Buffer.from(lines.join('\n') + '\n', 'utf8'));
+        const m3u8Data = Buffer.from(lines.join('\n') + '\n', 'utf8');
+        await this.writeViaTempName(
+          m3u8Path,
+          (tempOut) => this.deps.fs.writeFile(tempOut, m3u8Data),
+          m3u8Data.length,
+        );
         this.log.info(`M3U8 written: ${safeName}.m3u8 (${lines.length - 2} tracks)`);
       } catch (error) {
         this.log.warn(
@@ -3326,6 +3349,7 @@ class SyncCoreImpl {
    * normalised path. Throws when the database cannot be read: callers treat
    * that as "nothing is known to be ours" and delete nothing.
    */
+  private sweptDirs = new Set<string>();
   private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
   private ownedByTrackId = new Map<string, SyncedTrackRecord>();
   private keptTracks = 0;
@@ -3764,7 +3788,11 @@ class SyncCoreImpl {
           return;
         }
       }
-      await this.deps.fs.writeFile(coverPath, coverBuffer);
+      await this.writeViaTempName(
+        coverPath,
+        (tempOut) => this.deps.fs.writeFile(tempOut, coverBuffer),
+        coverBuffer.length,
+      );
       this.coverOfThisRun.set(dir, coverBuffer.length);
       this.notePending(trackId, { cover: coverBuffer.length });
       this.processedCoverDirs.add(dir);
@@ -3807,7 +3835,11 @@ class SyncCoreImpl {
           }
         }
         const lrcBuffer = Buffer.from(lyrics, 'utf8');
-        await this.deps.fs.writeFile(lrcPath, lrcBuffer);
+        await this.writeViaTempName(
+          lrcPath,
+          (tempOut) => this.deps.fs.writeFile(tempOut, lrcBuffer),
+          lrcBuffer.length,
+        );
         this.notePending(track.id, { lrc: lrcBuffer.length });
         this.log.debug(`LRC file written: ${scrubPath(lrcPath)}`);
         return 1;

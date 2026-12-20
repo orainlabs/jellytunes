@@ -5,6 +5,7 @@
  * Pure functions with dependency injection for testing.
  */
 
+import { partTempPath } from './part-name';
 import path from 'path';
 import type { TrackInfo, DestinationValidation, TrackMetadata, SyncLogger } from './types';
 import { resolveFFmpegPath, resolveFFprobePath } from './ffmpeg-path';
@@ -235,13 +236,13 @@ export function createNodeFileSystem(): FileSystem {
 }
 
 /**
- * The sync writes every file under a hidden temporary name (`.jtpart-*`) before
+ * The sync writes every file under a hidden temporary name (`.jtp-*`) before
  * renaming it. A mocked converter reports success without writing anything, so
  * the in-memory file system treats that temporary output as a one-byte file.
  * Real converters are covered by tests that use the real file system.
  */
 function stubbedConverterOutput(path: string): Buffer | undefined {
-  return /[\\/]\.jtpart-/.test(path) ? Buffer.from('x') : undefined;
+  return /[\\/]\.jtp-/.test(path) ? Buffer.from('x') : undefined;
 }
 
 /**
@@ -447,15 +448,11 @@ export interface AudioConverter {
  */
 export function moveFileSync(src: string, dest: string): void {
   const fs = require('fs');
-  const pathMod = require('path');
   try {
     fs.renameSync(src, dest);
   } catch (err: unknown) {
     if (err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'EXDEV') {
-      const partial = pathMod.join(
-        pathMod.dirname(dest),
-        `.jtpart-${Date.now()}-${Math.random().toString(36).slice(2)}${pathMod.extname(dest)}`,
-      );
+      const partial = partTempPath(dest);
       try {
         fs.copyFileSync(src, partial);
         if (fs.statSync(partial).size !== fs.statSync(src).size) {
@@ -1052,9 +1049,6 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
               // Only unlink original if we wrote to a different temp path
               // When useTempOutput is true: tempOutputPath is different (the temp file), keep original
               // When useTempOutput is false: outputPath IS the temp path, nothing to unlink
-              if (!useTempOutput && outputPath !== tempOutputPath) {
-                fs.unlinkSync(outputPath);
-              }
               moveFileSync(tempOutputPath, outputPath);
             } catch (cleanupError) {
               resolve({ success: false, error: `Failed to finalize lyrics: ${cleanupError}` });
@@ -1217,9 +1211,6 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         proc.on('close', (code: number) => {
           if (code === 0) {
             try {
-              if (!useTempOutput && outputPath !== tempOutputPath) {
-                fs.unlinkSync(outputPath);
-              }
               moveFileSync(tempOutputPath, outputPath);
             } catch (cleanupError) {
               resolve({ success: false, error: `Failed to finalize ReplayGain: ${cleanupError}` });
