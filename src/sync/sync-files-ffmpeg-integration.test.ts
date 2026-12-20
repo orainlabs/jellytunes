@@ -31,6 +31,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { createFFmpegConverter } from './sync-files';
 import { resolveFFmpegPath, resolveFFprobePath } from './ffmpeg-path';
+import { reportMissingTool } from './missing-tool';
 
 // ORAIN-0737 cycle 1: SyncCore calls saveSyncedRecord (which delegates
 // to `mockUpsert` in tests) and queries getSyncedTracksForDevice. The
@@ -79,11 +80,10 @@ const ffprobePath = resolveFFprobePath();
 const canRun = ffmpegAvailable(ffmpegPath);
 const canProbe = ffprobeAvailable(ffprobePath);
 if (!canRun) {
-  // Surface the headline so a CI run without ffmpeg is visible in stdout.
-  console.warn(`[skip] FFmpeg not available at ${ffmpegPath}`);
+  reportMissingTool('FFmpeg', ffmpegPath);
 }
 if (!canProbe) {
-  console.warn(`[skip] FFprobe not available at ${ffprobePath}`);
+  reportMissingTool('FFprobe', ffprobePath);
 }
 
 function synthesizeM4aWithMoovAtEnd(ffmpegPath: string, dir: string): string {
