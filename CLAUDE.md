@@ -113,7 +113,9 @@ goes through a pull request:
 2. The reviewer reads the PR. Findings are fixed in the same PR.
 3. On APPROVE the reviewer queues `gh pr merge N --auto --squash --match-head-commit <sha>`.
    GitHub squash-merges as soon as the required check `result` is green. Nobody pushes
-   after an APPROVE; if a push is needed, the PR is reviewed again.
+   after an APPROVE; if a push is needed, the PR is reviewed again. If `--auto` is refused
+   because every check already passed ("clean status"), the same command without `--auto` is
+   fine, only when `result` is green on the approved sha.
 4. Risky PRs carry the label `needs-owner`; the `owner-ok` check fails while it is set, so
    they wait for the owner. It goes on: text users see, privacy or anything sent out,
    `workers/`, workflows, release PRs, stored-data migrations and every outside
