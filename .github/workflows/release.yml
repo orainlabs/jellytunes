@@ -224,7 +224,9 @@ jobs:
           need jellytunes-win-x64 '*.exe'
           need jellytunes-linux-x64 '*.AppImage'
           need jellytunes-linux-x64 '*.deb'
-          snaps="$(compgen -G 'release/jellytunes-linux-x64/*.snap' | wc -l | tr -d ' ')"
+          # compgen exits 1 when nothing matches; under pipefail that would end the
+          # script here without a message, so it must not fail the assignment.
+          snaps="$( { compgen -G 'release/jellytunes-linux-x64/*.snap' || true; } | wc -l | tr -d ' ')"
           [ "$snaps" = "1" ] || problems+=("jellytunes-linux-x64: expected exactly one .snap, found $snaps")
           if [ ${#problems[@]} -gt 0 ]; then
             printf '::error::Missing or unexpected: %s\n' "${problems[@]}"

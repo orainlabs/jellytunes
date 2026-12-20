@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an idea for JellyTunes
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like to see
+  - type: markdown
+    attributes:
+      value: JellyTunes copies your Jellyfin music to a portable device, simply and safely. It is not a player or a server manager.

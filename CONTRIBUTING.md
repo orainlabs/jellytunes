@@ -1,14 +1,43 @@
 # Contributing to JellyTunes
 
-Thanks for your interest in contributing! Here's how you can help.
+Thanks for your interest in contributing! This page says what fits, what to ask first and what
+happens to your pull request.
+
+## What JellyTunes Is
+
+JellyTunes copies your Jellyfin music to a portable device (a USB drive, an SD card), simply and
+safely. It is not a player and not a server manager.
+
+## Welcome, No Need to Ask
+
+- Bug fixes
+- Tests
+- Documentation
+- Reports from real devices and players
+
+## Ask First, in an Issue
+
+Open an issue and agree on it before you write code for:
+
+- New features or UI changes
+- New audio formats
+- Anything that deletes or overwrites files on the device
+- Changes to the stored database
+- New platforms
+
+## The One Hard Rule: The User's Files Come First
+
+Never delete or overwrite a file JellyTunes did not create. A change that touches files on the
+device comes with tests for it, and is never tried on a device with music you care about.
 
 ## Reporting Bugs
 
-Open a [GitHub Issue](https://github.com/orainlabs/jellytunes/issues) with:
+Open a [GitHub Issue](https://github.com/orainlabs/jellytunes/issues) and fill in the bug report
+form: app version, OS, Jellyfin server version, device and file system, steps to reproduce and the
+log. The log can contain server addresses and file names: read it before you post it and remove
+anything private.
 
-- Steps to reproduce the problem
-- What you expected to happen vs. what actually happened
-- Your OS, Electron version, and Jellyfin server version
+Security problems are not reported in public issues: see [SECURITY.md](SECURITY.md).
 
 ## Checks Before You Push
 
@@ -17,8 +46,9 @@ Run these locally before opening a pull request:
 ```bash
 pnpm check                      # typecheck, lint, format check and build
 pnpm test:unit                  # unit tests (Vitest)
-bash scripts/check-spanish.sh   # everything in the repo is English
 ```
+
+Everything in the repo is in English: code, comments, tests and documentation.
 
 The repo ships an optional pre-commit hook in `.hooks/`. Enable it once per clone with:
 
@@ -27,7 +57,8 @@ git config core.hooksPath .hooks
 ```
 
 CI runs the same checks on Ubuntu and Windows for every pull request. The end-to-end suite
-(`pnpm test:e2e`, see [docs/E2E_TESTING.md](docs/E2E_TESTING.md)) needs Docker and runs locally only.
+(`pnpm test:e2e`, see [docs/E2E_TESTING.md](docs/E2E_TESTING.md)) needs Docker. It runs in CI on Linux
+against a pinned Jellyfin for pull requests that touch `src/` or `tests/e2e/`, and you can run it locally.
 
 ## Submitting Changes
 
@@ -40,6 +71,24 @@ CI runs the same checks on Ubuntu and Windows for every pull request. The end-to
 `main` is protected: every change goes through a pull request and is squash-merged once the
 required `pr-gate` check is green. A maintainer reviews and merges; pull requests from outside
 contributors are merged by the project owner.
+
+### How a Pull Request Travels
+
+- One change per pull request.
+- For a first-time contributor a maintainer has to start CI.
+- CI runs checks on Linux and Windows, plus the end-to-end tests against Jellyfin.
+- Review happens in the comments. A round or two of changes is normal.
+- The project owner merges. The change ships in the next release and the changelog credits you.
+
+### What to Expect
+
+This is a small team and it works in writing, so an answer may take some days. Safety fixes and
+releases go first. If a pull request has to wait, we say why. We do not promise a fixed deadline.
+
+### AI Assistants
+
+You may use them, on the same terms as we do: you understand every line you submit and you say
+how it was tested.
 
 ## Development Setup
 

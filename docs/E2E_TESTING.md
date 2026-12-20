@@ -324,6 +324,6 @@ The test suite's globalSetup hook explicitly fails (with an actionable error mes
 ## Where It Runs
 
 - **Locally**: needs Docker; see Quick Start above.
-- **CI** (`.github/workflows/e2e.yml`, Linux, under xvfb): Jellyfin 12.4 on every pull request that touches `src/` or `tests/e2e/`; 12.4 and 10.11.11 on a `v*` tag or a manual run. It is advisory (not part of the required `result` check) until it has run about ten times without a false failure.
+- **CI** (`.github/workflows/e2e.yml`, Linux, under xvfb): Jellyfin 12.4 on every pull request that touches `src/` or `tests/e2e/`; 12.4 and 10.11.11 on a `v*` tag or a manual run. It is advisory (not part of the required `pr-gate` check) until it has run about ten times without a false failure.
 
 CI also gates every pull request with typecheck, lint, format, build and the unit tests on Ubuntu and Windows.
