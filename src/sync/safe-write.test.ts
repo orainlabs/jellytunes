@@ -478,7 +478,7 @@ describe('the tagger and the playlist writer', () => {
 });
 
 describe('two tracks that convert to the same file name in one folder', () => {
-  it('the first one is written, the second leaves it alone, nothing is lost or cut', async () => {
+  it('one file results, written whole, with no failure and no leftover', async () => {
     const flac = { ...track(1, 'flac'), id: 'a1' };
     const mp3 = {
       ...track(1, 'mp3'),
@@ -490,6 +490,7 @@ describe('two tracks that convert to the same file name in one folder', () => {
       embedMetadata: true,
       bitrate: '128k',
     });
+    expect(result.errors, JSON.stringify(result.errors)).toEqual([]);
     expect(result.tracksFailed).toEqual([]);
     expect(leftovers(dest)).toEqual([]);
     const files = [...snapshot(join(dest, 'Artist', 'Album')).keys()];

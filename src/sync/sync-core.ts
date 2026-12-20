@@ -2300,6 +2300,30 @@ class SyncCoreImpl {
     write: (tempPath: string) => Promise<void>,
     expectedSize?: number,
   ): Promise<void> {
+    // Two tracks that end up at the same final name (an FLAC and an MP3 of one
+    // folder converted to MP3) must not rename onto each other at the same
+    // time: Windows refuses a rename over a file that was just created. One at
+    // a time per final path; the last one to finish keeps the name, as before.
+    const key = finalPath.toLowerCase();
+    const previous = this.writeChains.get(key) ?? Promise.resolve();
+    const run = previous.then(() => this.writeViaTempNameNow(finalPath, write, expectedSize));
+    const tail = run.then(
+      () => {},
+      () => {},
+    );
+    this.writeChains.set(key, tail);
+    try {
+      await run;
+    } finally {
+      if (this.writeChains.get(key) === tail) this.writeChains.delete(key);
+    }
+  }
+
+  private async writeViaTempNameNow(
+    finalPath: string,
+    write: (tempPath: string) => Promise<void>,
+    expectedSize?: number,
+  ): Promise<void> {
     await this.sweepPartFiles(path.dirname(finalPath));
     const tempPath = partTempPath(finalPath);
     this.activePartPaths.add(tempPath.toLowerCase());
@@ -3365,6 +3389,7 @@ class SyncCoreImpl {
    */
   private sweptDirs = new Map<string, Promise<void>>();
   private activePartPaths = new Set<string>();
+  private writeChains = new Map<string, Promise<void>>();
   private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
   private ownedByTrackId = new Map<string, SyncedTrackRecord>();
   private keptTracks = 0;
