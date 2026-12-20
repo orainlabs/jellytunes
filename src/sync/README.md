@@ -15,7 +15,13 @@ src/sync/
 ├── sync-api.ts        # Jellyfin API client
 ├── sync-files.ts      # Filesystem operations
 ├── sync-progress.ts   # Progress events & cancellation
-└── sync.test.ts       # Unit tests
+├── track-dedup.ts     # Track-by-id deduplication (first occurrence wins)
+├── download-validation.ts # Audio magic bytes and size checks on downloads
+├── cover-image.ts     # Cover-art helpers (JPEG markers, cover URL)
+├── audio-formats.ts   # Format lists and concurrency constants
+├── ffmpeg-path.ts     # FFmpeg/ffprobe resolution in packaged apps
+├── temp-path.ts       # Temp file paths under os.tmpdir()
+└── *.test.ts          # Unit tests (sync.test.ts plus one file per topic)
 ```
 
 ## Design Principles
@@ -189,7 +195,7 @@ if (validation.freeSpace !== undefined) {
 
 ## Testing
 
-The module is designed for **100% unit test coverage** without requiring:
+The module is built so its unit tests need none of these:
 
 - Running Jellyfin server
 - Real filesystem access
@@ -200,9 +206,6 @@ The module is designed for **100% unit test coverage** without requiring:
 ```bash
 # Run all tests
 pnpm test:unit
-
-# Run with coverage
-pnpm test:unit --coverage
 
 # Watch mode
 pnpm test:unit --watch
@@ -295,109 +298,26 @@ Progress & cancellation:
 - `createCancellationController()` - Cancellation token
 - `PhaseManager` - Phase transition helper
 
-## Implementation Checklist for GizmoDev
+### `track-dedup.ts`
 
-### Phase 1: Core Module (COMPLETED)
+- `deduplicateByKey(items, getKey)` - Drop repeated keys, first occurrence wins. Pure, so the
+  renderer uses it too: do not write a local `Set` at a call site.
 
-- [x] Define TypeScript interfaces (`types.ts`)
-- [x] Implement configuration validation (`sync-config.ts`)
-- [x] Create Jellyfin API client (`sync-api.ts`)
-- [x] Create filesystem abstraction (`sync-files.ts`)
-- [x] Create progress system (`sync-progress.ts`)
-- [x] Create main orchestration (`sync-core.ts`)
-- [x] Write comprehensive tests (`sync.test.ts`)
+### `download-validation.ts`
 
-### Phase 2: UI Integration
+- `validateAudioBody(buf)` - Does the body start like a supported audio container?
+- `validateDownloadSize(...)` - Is the received size coherent with the declared one (2 GiB cap)?
 
-- [ ] Replace inline sync logic in `App.tsx` with `SyncCore`
-- [ ] Use progress callbacks for UI updates
-- [ ] Integrate cancellation with UI button
+### `cover-image.ts`
 
-### Phase 3: Error Handling
+- Jellyfin cover URL builder and JPEG start-of-frame detection (baseline vs progressive).
 
-- [ ] Add error boundary in React components
-- [ ] Display user-friendly error messages
-- [ ] Add retry mechanism for network failures
+### `audio-formats.ts`
 
-### Phase 4: Performance
+- `LOSSLESS_FORMATS`, `ALL_AUDIO_EXTENSIONS`, `CONVERT_CONCURRENCY`, `COPY_CONCURRENCY`.
 
-- [ ] Add parallel file copying
-- [ ] Implement batch API requests
-- [ ] Add disk space pre-check
+### `ffmpeg-path.ts` and `temp-path.ts`
 
-### Phase 5: Features
-
-- [ ] Add sync history/persistence
-- [ ] Add incremental sync (checksums)
-- [ ] Add playlist preservation
-- [ ] Add sync profiles
-
-## Example Integration in Current Codebase
-
-### Before (inline in App.tsx)
-
-```typescript
-// Scattered throughout App.tsx
-async function fetchTracksForSync(ids: string[]) { ... }
-async function syncTracks(options) { ... }
-function handleStartSync() { ... }
-```
-
-### After (using SyncCore)
-
-```typescript
-// App.tsx
-import { createSyncCore } from './sync';
-
-function App() {
-  const [syncCore] = useState(() =>
-    createSyncCore({
-      serverUrl: config.url,
-      apiKey: config.apiKey,
-      userId: config.userId,
-    }),
-  );
-
-  const handleStartSync = async () => {
-    const result = await syncCore.sync(
-      {
-        itemIds: Array.from(selectedTracks),
-        itemTypes: getItemTypesFromIndex(itemTypeIndex),
-        destinationPath: syncFolder,
-        options: { convertToMp3, bitrate: mp3Bitrate },
-      },
-      (progress) => {
-        setSyncProgress(progress);
-      },
-    );
-
-    if (result.success) {
-      showToast(`${result.tracksCopied} tracks synced`);
-    } else {
-      showToast(result.errors.join('\n'));
-    }
-  };
-}
-```
-
-## Migration Notes
-
-The sync module is **backward compatible** with the existing codebase. You can:
-
-1. **Hybrid approach**: Use the module for new features while keeping existing logic
-2. **Gradual replacement**: Migrate one sync function at a time
-3. **Full replacement**: Remove all inline sync logic and use only the module
-
-The module does **not** modify:
-
-- React state management
-- UI rendering
-- LocalStorage
-- Electron IPC
-
-It only handles:
-
-- Jellyfin API communication
-- File operations
-- Progress reporting
-- Error handling
+- `rewriteAsarPath(path)` and the ffmpeg/ffprobe lookup, so packaged builds can spawn the binaries.
+- `buildTempPaths(...)` and the download temp-file helpers: always under `os.tmpdir()`, never
+  next to the destination.
