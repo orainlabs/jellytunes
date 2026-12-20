@@ -1,16 +1,46 @@
 name: Deploy Workers
 
+# The deploy waits for an approval. The Cloudflare token and account id are
+# secrets of the GitHub environment `cloudflare` (required reviewer, branch
+# main only), not repository secrets: no other job or branch can read them.
+# Run it by hand from main with "Run workflow" when the worker is not live.
+
 on:
   push:
     branches: [main]
     paths:
       - 'workers/**'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Two deploys must not overlap, and a deploy that is running is never cancelled.
+concurrency:
+  group: deploy-workers
+  cancel-in-progress: false
+
 jobs:
+  # The worker's own tests are not part of Checks. They run here, with no
+  # secrets and before the approval is asked.
+  test-workers:
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+      - name: Setup Node.js
+        uses: actions/setup-node@0355742c943ddb13ca8a6b700f824231caa91e75
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test
+
   deploy-updates-worker:
+    needs: test-workers
+    environment: cloudflare
     # Worst-case green run on record (2026-09-11) was 10.0 min; 30 min cuts
     # real hangs without ever trimming a healthy run. See ORAIN-0698.
     timeout-minutes: 30
