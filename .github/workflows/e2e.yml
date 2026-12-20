@@ -5,7 +5,7 @@ name: E2E
 # - Pull requests that touch the app or the harness: Jellyfin 12.4 (the main target).
 # - Before a release (a v* tag, or a manual run): 12.4 and 10.11.11 (the last of the old line).
 #
-# Not part of the required `result` check yet: it is advisory until it has run about ten
+# Not part of the required `pr-gate` check yet: it is advisory until it has run about ten
 # times without a false failure. The versions are pinned to exact image tags in
 # tests/e2e/docker/rebuild.sh; raise them in a PR of their own.
 

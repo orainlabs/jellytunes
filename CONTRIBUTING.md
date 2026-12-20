@@ -38,7 +38,7 @@ CI runs the same checks on Ubuntu and Windows for every pull request. The end-to
    and `Refs #<issue>` when it relates to one
 
 `main` is protected: every change goes through a pull request and is squash-merged once the
-required `result` check is green. A maintainer reviews and merges; pull requests from outside
+required `pr-gate` check is green. A maintainer reviews and merges; pull requests from outside
 contributors are merged by the project owner.
 
 ## Development Setup

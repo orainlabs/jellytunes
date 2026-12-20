@@ -125,10 +125,10 @@ goes through a pull request:
    how it was tested, and `Refs #N`. The issue is closed by the owner, not by the PR.
 2. The reviewer reads the PR. Findings are fixed in the same PR.
 3. On APPROVE the reviewer queues `gh pr merge N --auto --squash --match-head-commit <sha>`.
-   GitHub squash-merges as soon as the required check `result` is green. Nobody pushes
+   GitHub squash-merges as soon as the required check `pr-gate` is green. Nobody pushes
    after an APPROVE; if a push is needed, the PR is reviewed again. If `--auto` is refused
    because every check already passed ("clean status"), the same command without `--auto` is
-   fine, only when `result` is green on the approved sha.
+   fine, only when `pr-gate` is green on the approved sha.
 4. Risky PRs carry the label `needs-owner`; the `owner-ok` check fails while it is set, so
    they wait for the owner. It goes on: text users see, privacy or anything sent out,
    `workers/`, workflows, release PRs, stored-data migrations and every outside
@@ -136,10 +136,15 @@ goes through a pull request:
 
 Never merge by hand into `main`, never force-push it.
 
+A release is a PR too: version, CHANGELOG and RELEASE_NOTES.md go in a release PR with
+`needs-owner`. `pnpm release` then only checks and pushes the tag; the tag workflow builds
+and waits for the owner's approval in the `release` environment before it publishes. See
+`RELEASE.md`.
+
 ## Testing Strategy
 
 - **Unit tests** live alongside source in `src/sync/*.test.ts` and also in `tests/unit/`
 - **E2E tests** use Playwright in `tests/e2e/` — specs in `tests/e2e/specs/`, harness in `tests/e2e/support/`
-- E2E runs against a containerised Jellyfin and is run in CI on Linux by `e2e.yml` (advisory, not part of `result` yet) and locally with Docker. See `docs/E2E_TESTING.md`
+- E2E runs against a containerised Jellyfin and is run in CI on Linux by `e2e.yml` (advisory, not part of `pr-gate` yet) and locally with Docker. See `docs/E2E_TESTING.md`
 - E2E fixtures and `tests/e2e/.server.json` are generated, not committed
 - Unit tests run on `ubuntu-latest` **and `windows-latest`** (`checks.yml`), never on macOS. Guard any assertion about POSIX-only properties (execute bits, path separators, symlinks) behind a platform check, even when the test describes macOS or Linux behaviour. An execute bit, for example, lives in the git index as mode `100755`; on NTFS `statSync().mode & 0o111` is always `0`.
