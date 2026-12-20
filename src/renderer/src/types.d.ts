@@ -254,6 +254,8 @@ interface Api {
     latestVersion: string;
     releaseUrl: string;
     managedBySnap: boolean;
+    /** True when the check itself failed: not the same as "no update". */
+    failed?: boolean;
   }>;
   /** ORAIN-0573: true when running inside a snap. */
   isSnap: () => Promise<boolean>;

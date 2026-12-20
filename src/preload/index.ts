@@ -328,6 +328,8 @@ const api = {
     latestVersion: string;
     releaseUrl: string;
     managedBySnap: boolean;
+    /** True when the check itself failed: not the same as "no update". */
+    failed?: boolean;
   }> => ipcRenderer.invoke('app:checkForUpdates', force ?? false),
 
   // ORAIN-0573: true when running inside a snap (SNAP + SNAP_NAME env vars).
