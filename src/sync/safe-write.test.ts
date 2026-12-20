@@ -478,24 +478,61 @@ describe('the tagger and the playlist writer', () => {
 });
 
 describe('two tracks that convert to the same file name in one folder', () => {
-  it('one file results, written whole, with no failure and no leftover', async () => {
-    const flac = { ...track(1, 'flac'), id: 'a1' };
-    const mp3 = {
-      ...track(1, 'mp3'),
-      id: 'b1',
-      path: '/media/music/Artist/Album/01 Song 1.mp3',
-    };
-    const result = await runSync(makeCore([flac, mp3]), {
-      convertToMp3: true,
-      embedMetadata: true,
-      bitrate: '128k',
-    });
-    expect(result.errors, JSON.stringify(result.errors)).toEqual([]);
-    expect(result.tracksFailed).toEqual([]);
-    expect(leftovers(dest)).toEqual([]);
-    const files = [...snapshot(join(dest, 'Artist', 'Album')).keys()];
-    expect(files).toEqual(['01 Song 1.mp3']);
+  const flac = { ...track(1, 'flac'), id: 'a1' };
+  const mp3 = {
+    ...track(1, 'mp3'),
+    id: 'b1',
+    bitrate: 320_000, // above the target, so it is re-encoded too
+    path: '/media/music/Artist/Album/01 Song 1.mp3',
+  };
+  const opts = { convertToMp3: true, embedMetadata: true, bitrate: '128k' };
+
+  // A converter slow enough that both tracks are in flight together.
+  let running = 0;
+  let maxRunning = 0;
+  let calls = 0;
+  const slow = {
+    convertStreamToMp3WithMeta: async (input: string, output: string) => {
+      running++;
+      calls++;
+      maxRunning = Math.max(maxRunning, running);
+      await new Promise((r) => setTimeout(r, 100));
+      copyFileSync(input, output);
+      running--;
+      return { success: true };
+    },
+  };
+  beforeEach(() => {
+    running = 0;
+    maxRunning = 0;
+    calls = 0;
   });
+
+  for (const [label, tracks] of [
+    ['FLAC first', [flac, mp3]],
+    ['MP3 first', [mp3, flac]],
+  ] as const) {
+    it(`${label}: one file results, written whole, no failure, nothing reported as the user's`, async () => {
+      const first = await runSync(makeCore([...tracks], {}, true, CONFIG, slow), opts);
+      // The two tracks never convert at the same time.
+      expect(maxRunning).toBe(1);
+      // The path was written once; the other track left it alone.
+      expect(calls).toBe(1);
+      expect(first.errors, JSON.stringify(first.errors)).toEqual([]);
+      expect(first.tracksFailed).toEqual([]);
+      expect(first.tracksKeptExisting ?? 0).toBe(0);
+      expect(leftovers(dest)).toEqual([]);
+      const album = join(dest, 'Artist', 'Album');
+      expect([...snapshot(album).keys()]).toEqual(['01 Song 1.mp3']);
+      const after = snapshot(dest);
+
+      // A second sync changes nothing and fails nothing.
+      const second = await runSync(makeCore([...tracks], {}, true, CONFIG, slow), opts);
+      expect(second.tracksFailed).toEqual([]);
+      expect(second.errors).toEqual([]);
+      expect(snapshot(dest)).toEqual(after);
+    });
+  }
 });
 
 describe('the sweep and concurrent writers in one folder', () => {

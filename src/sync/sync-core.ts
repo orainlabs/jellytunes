@@ -645,6 +645,25 @@ interface DownloadValidationResult {
   declaredSize: number | undefined;
 }
 
+type CopyOrConvertResult = {
+  retagged: boolean;
+  moved: boolean;
+  processed: boolean;
+  skipped: boolean;
+  lyricsAdded: number;
+  /** A file the user owns sits where we would write: left untouched. */
+  keptExisting?: boolean;
+  /** ORAIN-0740 cycle 2 (AC2): true when this track went through the
+   * FFmpeg conversion path. False for skipped, errored, or pure-copy
+   * tracks. */
+  converted: boolean;
+  error?: string;
+  /** ORAIN-0739 AC7: phase where the error originated, used by the
+   * outer loop to fill `SyncError.phase`. Defaults are inferred from
+   * the calling path so non-download errors still carry a phase. */
+  errorPhase?: SyncError['phase'];
+};
+
 class SyncCoreImpl {
   private deps: SyncDependencies;
   private log: SyncLogger;
@@ -1152,6 +1171,7 @@ class SyncCoreImpl {
     }
     // Loaded once here; findOwnedAlternateFormats reads it per track.
     this.sweptDirs = new Map();
+    this.writtenThisRun = new Map();
     this.indexOwnedRecords(allSyncedRecords);
 
     await runWithConcurrency(tracks, concurrency, async (track) => {
@@ -1724,24 +1744,71 @@ class SyncCoreImpl {
     destinationPath: string,
     trackMeta: TrackMetadata,
     options: ReturnType<typeof resolveSyncOptions>,
-  ): Promise<{
-    retagged: boolean;
-    moved: boolean;
-    processed: boolean;
-    skipped: boolean;
-    lyricsAdded: number;
-    /** A file the user owns sits where we would write: left untouched. */
-    keptExisting?: boolean;
-    /** ORAIN-0740 cycle 2 (AC2): true when this track went through the
-     * FFmpeg conversion path. False for skipped, errored, or pure-copy
-     * tracks. */
-    converted: boolean;
-    error?: string;
-    /** ORAIN-0739 AC7: phase where the error originated, used by the
-     * outer loop to fill `SyncError.phase`. Defaults are inferred from
-     * the calling path so non-download errors still carry a phase. */
-    errorPhase?: SyncError['phase'];
-  }> {
+  ): Promise<CopyOrConvertResult> {
+    // One track at a time per output path, from the first look at the path to
+    // the end of the track. Two tracks that land on one name (an FLAC and an
+    // MP3 of one folder converted to MP3) would otherwise both see it absent
+    // and both write. A path another track already wrote in this run is left
+    // alone, in either order.
+    const key = outputPath.toLowerCase();
+    const previous = this.trackChains.get(key) ?? Promise.resolve();
+    const run = previous.then(async () => {
+      const owner = this.writtenThisRun.get(key);
+      if (owner !== undefined && owner !== track.id) {
+        return {
+          retagged: false,
+          moved: false,
+          processed: true,
+          skipped: true,
+          lyricsAdded: 0,
+          converted: false,
+        };
+      }
+      const result = await this.copyOrConvertTrackNow(
+        track,
+        outputDir,
+        outputPath,
+        outputFilename,
+        willConvert,
+        coverArtMode,
+        itemId,
+        currentHash,
+        encodedBitrate,
+        destinationPath,
+        trackMeta,
+        options,
+      );
+      if (result.processed && !result.skipped && !result.error) {
+        this.writtenThisRun.set(key, track.id);
+      }
+      return result;
+    });
+    const tail = run.then(
+      () => {},
+      () => {},
+    );
+    this.trackChains.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.trackChains.get(key) === tail) this.trackChains.delete(key);
+    }
+  }
+
+  private async copyOrConvertTrackNow(
+    track: TrackInfo,
+    outputDir: string,
+    outputPath: string,
+    outputFilename: string,
+    willConvert: boolean,
+    coverArtMode: CoverArtMode,
+    itemId: string,
+    currentHash: string,
+    encodedBitrate: string | null,
+    destinationPath: string,
+    trackMeta: TrackMetadata,
+    options: ReturnType<typeof resolveSyncOptions>,
+  ): Promise<CopyOrConvertResult> {
     try {
       // A file at the output path that no sync wrote (or that changed since) is
       // the user's: keep it, record nothing, write nothing.
@@ -3390,6 +3457,8 @@ class SyncCoreImpl {
   private sweptDirs = new Map<string, Promise<void>>();
   private activePartPaths = new Set<string>();
   private writeChains = new Map<string, Promise<void>>();
+  private trackChains = new Map<string, Promise<void>>();
+  private writtenThisRun = new Map<string, string>();
   private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
   private ownedByTrackId = new Map<string, SyncedTrackRecord>();
   private keptTracks = 0;
