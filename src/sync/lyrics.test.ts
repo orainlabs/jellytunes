@@ -56,6 +56,9 @@ function syncedRecord(overrides: Record<string, unknown> = {}) {
     serverPath: '/music/Artist/Album/track.mp3',
     serverRootPath: '/music/',
     syncedAt: '2026-01-01 00:00:00',
+    writtenSize: null,
+    lrcWrittenSize: null,
+    coverWrittenSize: null,
     ...overrides,
   };
 }
@@ -623,7 +626,11 @@ describe('removeItems cleans up LRC sidecars', () => {
       return [];
     };
 
-    const deps = createTestDeps({ api: mockApi, fs: mockFs, db: dbWith(syncedRecord()) });
+    const deps = createTestDeps({
+      api: mockApi,
+      fs: mockFs,
+      db: dbWith(syncedRecord({ lrcWrittenSize: 13 })),
+    });
     const core = createTestSyncCore(configWithServerRoot, deps);
 
     const result = await core.removeItems(
@@ -675,7 +682,11 @@ describe('removeItems cleans up LRC sidecars', () => {
       return [];
     };
 
-    const deps = createTestDeps({ api: mockApi, fs: mockFs, db: dbWith(syncedRecord()) });
+    const deps = createTestDeps({
+      api: mockApi,
+      fs: mockFs,
+      db: dbWith(syncedRecord({ lrcWrittenSize: 13 })),
+    });
     const core = createTestSyncCore(configWithServerRoot, deps);
 
     const result = await core.removeItems(
@@ -1329,7 +1340,7 @@ describe('embed mode cleans up prior LRC files — AC-2', () => {
       api: mockApi,
       fs: mockFs,
       converter: mockConverter,
-      db: dbWith(syncedRecord()),
+      db: dbWith(syncedRecord({ lrcWrittenSize: 14 })),
     });
     const core = createTestSyncCore(configWithServerRoot, deps);
 
@@ -1390,7 +1401,7 @@ describe('embed mode cleans up prior LRC files — AC-2', () => {
       api: mockApi,
       fs: mockFs,
       converter: mockConverter,
-      db: dbWith(syncedRecord()),
+      db: dbWith(syncedRecord({ lrcWrittenSize: 14 })),
     });
     const core = createTestSyncCore(configWithServerRoot, deps);
 

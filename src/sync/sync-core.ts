@@ -49,7 +49,9 @@ import {
   upsertSyncedTrack,
   getSyncedTracksForDevice,
   getSyncedTracksForItem,
+  getItemIdsPredatingPlaylistMarker,
   getSyncedItems,
+  updateSyncedTrackSizes,
   type SyncedTrackRecord,
 } from '../main/database';
 
@@ -552,6 +554,15 @@ const DOWNLOAD_STALL_TIMEOUT_MS = 30_000;
  */
 interface MockDatabase {
   getSyncedTracksForDevice: (mountPoint: string) => SyncedTrackRecord[];
+  updateSyncedTrackSizes?: (
+    mountPoint: string,
+    trackId: string,
+    sizes: {
+      writtenSize?: number | null;
+      lrcWrittenSize?: number | null;
+      coverWrittenSize?: number | null;
+    },
+  ) => void;
 }
 
 /**
@@ -608,6 +619,9 @@ function createDefaultDependencies(config: SyncConfig, logger?: SyncLogger): Syn
 }
 
 /** Path used to compare a recorded destination path with one built at run time. */
+const PLAYLIST_MARKER_PREFIX = '#JELLYTUNES';
+const PLAYLIST_MARKER = '#JELLYTUNES generated playlist - safe to regenerate';
+
 function normalizeOwnedPath(p: string): string {
   return p.replace(/\\/g, '/');
 }
@@ -688,6 +702,7 @@ class SyncCoreImpl {
     serverPath: string | null,
     serverRootPath: string | null,
     lyricsMode: string = 'off',
+    writtenSize: number | null = null,
   ): void {
     const fn = this.deps.mockUpsert;
     if (fn) {
@@ -717,6 +732,7 @@ class SyncCoreImpl {
         serverPath,
         serverRootPath,
         lyricsMode,
+        ...(writtenSize === null ? [] : [writtenSize]),
       );
     }
   }
@@ -809,18 +825,25 @@ class SyncCoreImpl {
       // Query at sync start captures the pre-sync state of coverArtMode.
       // This prevents the race condition where runCopyPhase updates all records to
       // the new mode before cleanup can find the old companion records.
-      const companionDirsSnapshot = new Set<string>();
-      // Sidecar .lrc files a previous sync wrote (exact paths, from its records).
-      const lrcSidecarsSnapshot = new Set<string>();
+      // dir -> sizes of the cover.jpg a sync wrote there.
+      const companionDirsSnapshot = new Map<string, Set<number>>();
+      // .lrc path -> size a sync wrote (exact paths, from its records).
+      const lrcSidecarsSnapshot = new Map<string, number>();
       try {
         const getTracks = this.deps.db?.getSyncedTracksForDevice ?? getSyncedTracksForDevice;
         const preSyncRecords = await Promise.resolve(getTracks(input.destinationPath));
         for (const rec of preSyncRecords) {
-          if (rec.coverArtMode === 'companion') {
-            companionDirsSnapshot.add(path.dirname(rec.destinationPath));
+          if (rec.coverWrittenSize != null) {
+            const dir = path.dirname(rec.destinationPath);
+            const sizes = companionDirsSnapshot.get(dir) ?? new Set<number>();
+            sizes.add(rec.coverWrittenSize);
+            companionDirsSnapshot.set(dir, sizes);
           }
-          if (rec.lyricsMode === 'lrc') {
-            lrcSidecarsSnapshot.add(rec.destinationPath.replace(/\.[^.\\/]+$/, '.lrc'));
+          if (rec.lrcWrittenSize != null) {
+            lrcSidecarsSnapshot.set(
+              rec.destinationPath.replace(/\.[^.\\/]+$/, '.lrc'),
+              rec.lrcWrittenSize,
+            );
           }
         }
       } catch (_e) {
@@ -907,14 +930,13 @@ class SyncCoreImpl {
       // Uses companionDirsSnapshot captured before the sync loop mutated DB records.
       const currentCoverMode = options.coverArtMode ?? 'embed';
       if (currentCoverMode !== 'companion' && companionDirsSnapshot.size > 0) {
-        const staleCoverPaths = [...companionDirsSnapshot].map((dir) => `${dir}/cover.jpg`);
-        await this.cleanCoverFilesForNonCompanionMode(input.destinationPath, staleCoverPaths);
+        await this.cleanCoverFilesForNonCompanionMode(companionDirsSnapshot);
       }
 
       // AC-2: When lyricsMode is embed, clean up stale .lrc files from prior syncs
       // Also includes tracks previously synced with lrc mode (from DB)
       if (options.lyricsMode === 'embed') {
-        await this.cleanLrcFilesForEmbedMode([...lrcSidecarsSnapshot]);
+        await this.cleanLrcFilesForEmbedMode(lrcSidecarsSnapshot);
       }
 
       phaseManager.complete(stats);
@@ -924,6 +946,8 @@ class SyncCoreImpl {
         tracksCopied: stats.itemsProcessed,
         tracksConverted: copyResult.statsConverted ?? 0,
         tracksSkipped: stats.itemsSkipped,
+        tracksKeptExisting: this.keptTracks,
+        playlistsKeptExisting: this.keptPlaylists,
         tracksRetagged: copyResult.statsRetagged,
         tracksMoved: copyResult.statsMoved,
         tracksRemoved: 0,
@@ -1126,9 +1150,7 @@ class SyncCoreImpl {
       syncedByTrackId.set(rec.trackId, rec);
     }
     // Loaded once here; findOwnedAlternateFormats reads it per track.
-    this.ownedRecordsCache = new Map(
-      allSyncedRecords.map((rec) => [normalizeOwnedPath(rec.destinationPath), rec]),
-    );
+    this.indexOwnedRecords(allSyncedRecords);
 
     await runWithConcurrency(tracks, concurrency, async (track) => {
       if (this.cancellation.isCancelled()) return;
@@ -1155,6 +1177,7 @@ class SyncCoreImpl {
         if (result.skipped) {
           stats.itemsSkipped++;
         }
+        if (result.keptExisting) this.keptTracks++;
         statsRetagged += result.retagged ? 1 : 0;
         statsMoved += result.moved ? 1 : 0;
         lyricsAdded += result.lyricsAdded ?? 0;
@@ -1275,6 +1298,8 @@ class SyncCoreImpl {
     processed: boolean;
     skipped: boolean;
     lyricsAdded: number;
+    /** A file the user owns sits where we would write: left untouched. */
+    keptExisting?: boolean;
     /** ORAIN-0740 cycle 2 (AC2): true when the track reached the FFmpeg
      * path (convertToMp3 && needsConversion). Mirrors `willConvert` on
      * entry to processTrack so the outer loop can count conversions
@@ -1361,6 +1386,8 @@ class SyncCoreImpl {
     processed: boolean;
     skipped: boolean;
     lyricsAdded: number;
+    /** A file the user owns sits where we would write: left untouched. */
+    keptExisting?: boolean;
     /** ORAIN-0740 cycle 2 (AC2): pass-through from copyOrConvertTrack when
      * the record falls through to a re-download, otherwise always false.
      * The early-return paths never invoke FFmpeg (rename / retag / skip). */
@@ -1373,6 +1400,22 @@ class SyncCoreImpl {
     const coverArtChanged = syncedRecord.coverArtMode !== coverArtMode;
     const pathChanged = syncedRecord.destinationPath !== outputPath;
 
+    // The file changed after we wrote it (the user edited or replaced it): it is
+    // theirs now. Never retag, move, re-encode or overwrite it.
+    if (await this.recordFileModified(syncedRecord)) {
+      if (!metadataChanged && !bitrateChanged && !coverArtChanged && !pathChanged) {
+        return {
+          retagged: false,
+          moved: false,
+          processed: false,
+          skipped: true,
+          lyricsAdded: 0,
+          converted: false,
+        };
+      }
+      return this.keptExistingResult();
+    }
+
     if (!metadataChanged && !bitrateChanged && !coverArtChanged) {
       if (pathChanged) {
         // ORAIN-0705: three sub-cases for a pathChanged record:
@@ -1384,7 +1427,11 @@ class SyncCoreImpl {
         // device left the DB pointing at a non-existent audio file.
         const audioAtNewPath = await this.deps.fs.exists(outputPath);
         if (audioAtNewPath) {
-          // Case (a): audio already where it should be — just refresh DB.
+          // Case (a): audio already where it should be — refresh the DB, but only
+          // when that file is one a sync wrote.
+          if ((await this.classifyAudioPath(outputPath)) !== 'ours') {
+            return this.keptExistingResult();
+          }
           this.saveSyncedRecord(
             destinationPath,
             itemId,
@@ -1404,6 +1451,7 @@ class SyncCoreImpl {
             options.lyricsMode ?? 'off',
           );
           await this.processReplayGain(track, outputPath);
+          await this.finalizeTrack(destinationPath, track.id, outputPath);
           return {
             retagged: false,
             moved: true,
@@ -1434,7 +1482,7 @@ class SyncCoreImpl {
             const stripExt = (p: string): string => p.slice(0, p.length - path.extname(p).length);
             const oldLrc = `${stripExt(syncedRecord.destinationPath)}.lrc`;
             const newLrc = `${stripExt(outputPath)}.lrc`;
-            if (await this.deps.fs.exists(oldLrc)) {
+            if ((await this.deps.fs.exists(oldLrc)) && !(await this.deps.fs.exists(newLrc))) {
               try {
                 await this.deps.fs.rename(oldLrc, newLrc);
               } catch {
@@ -1486,6 +1534,7 @@ class SyncCoreImpl {
             options.lyricsMode ?? 'off',
           );
           await this.processReplayGain(track, outputPath);
+          await this.finalizeTrack(destinationPath, track.id, outputPath);
           return {
             retagged: false,
             moved: true,
@@ -1560,6 +1609,7 @@ class SyncCoreImpl {
         options.lyricsMode ?? 'off',
       );
       await this.processReplayGain(track, outputPath);
+      await this.finalizeTrack(destinationPath, track.id, syncedRecord.destinationPath);
       return {
         retagged: false,
         moved: false,
@@ -1609,7 +1659,7 @@ class SyncCoreImpl {
         const outputDir = path.dirname(syncedRecord.destinationPath);
         if (coverArtMode === 'companion') {
           const coverBuffer = await this.getCoverArtBuffer(track.id, track.albumId, coverArtMode);
-          if (coverBuffer) await this.writeCompanionCover(outputDir, coverBuffer);
+          if (coverBuffer) await this.writeCompanionCover(outputDir, coverBuffer, track.id);
         }
         const lyricsResult = await this.processLyrics(
           track,
@@ -1617,6 +1667,7 @@ class SyncCoreImpl {
           options.lyricsMode ?? 'off',
         );
         await this.processReplayGain(track, outputPath);
+        await this.finalizeTrack(destinationPath, track.id, syncedRecord.destinationPath);
         return {
           retagged: true,
           moved: false,
@@ -1677,6 +1728,8 @@ class SyncCoreImpl {
     processed: boolean;
     skipped: boolean;
     lyricsAdded: number;
+    /** A file the user owns sits where we would write: left untouched. */
+    keptExisting?: boolean;
     /** ORAIN-0740 cycle 2 (AC2): true when this track went through the
      * FFmpeg conversion path. False for skipped, errored, or pure-copy
      * tracks. */
@@ -1688,8 +1741,11 @@ class SyncCoreImpl {
     errorPhase?: SyncError['phase'];
   }> {
     try {
-      // Handle existing file at output path
-      if (await this.deps.fs.exists(outputPath)) {
+      // A file at the output path that no sync wrote (or that changed since) is
+      // the user's: keep it, record nothing, write nothing.
+      const existingState = await this.classifyAudioPath(outputPath);
+      if (existingState === 'foreign') return this.keptExistingResult();
+      if (existingState === 'ours') {
         if (willConvert) {
           // Cross-format: can't compare sizes meaningfully
           const existingSize = (await this.deps.fs.stat(outputPath)).size;
@@ -1707,6 +1763,7 @@ class SyncCoreImpl {
             options.lyricsMode ?? 'off',
           );
           // Skipped existing cross-format file: FFmpeg was NOT invoked.
+          await this.finalizeTrack(destinationPath, track.id, outputPath);
           return {
             retagged: false,
             moved: false,
@@ -1730,6 +1787,7 @@ class SyncCoreImpl {
             this.serverRootPath || null,
             options.lyricsMode ?? 'off',
           );
+          await this.finalizeTrack(destinationPath, track.id, outputPath);
           return {
             retagged: false,
             moved: false,
@@ -1761,7 +1819,7 @@ class SyncCoreImpl {
         );
         if (coverArtMode === 'companion') {
           const coverBuffer = await this.getCoverArtBuffer(track.id, track.albumId, coverArtMode);
-          if (coverBuffer) await this.writeCompanionCover(outputDir, coverBuffer);
+          if (coverBuffer) await this.writeCompanionCover(outputDir, coverBuffer, track.id);
         }
       } else {
         await this.copyTrackFile(track, outputDir, outputPath, coverArtMode, trackMeta, options);
@@ -1772,6 +1830,12 @@ class SyncCoreImpl {
 
       await this.deleteOwnedFiles(ownedAlternates);
 
+      // Store the size on disk right away: it replaces the old one, so an
+      // interruption before finalizeTrack does not leave a stale size behind.
+      const sizeOnDisk = await this.deps.fs
+        .stat(outputPath)
+        .then((s) => s.size)
+        .catch(() => null);
       this.saveSyncedRecord(
         destinationPath,
         itemId,
@@ -1784,11 +1848,13 @@ class SyncCoreImpl {
         track.path ?? null,
         this.serverRootPath || null,
         options.lyricsMode ?? 'off',
+        sizeOnDisk,
       );
 
       // Handle lyrics (after file is written/copied)
       const lyricsResult = await this.processLyrics(track, outputPath, options.lyricsMode ?? 'off');
       await this.processReplayGain(track, outputPath);
+      await this.finalizeTrack(destinationPath, track.id, outputPath);
 
       return {
         retagged: false,
@@ -2233,7 +2299,7 @@ class SyncCoreImpl {
 
         if (coverArtMode === 'companion') {
           const coverBuffer = await this.getCoverArtBuffer(track.id, track.albumId, coverArtMode);
-          if (coverBuffer) await this.writeCompanionCover(outputDir, coverBuffer);
+          if (coverBuffer) await this.writeCompanionCover(outputDir, coverBuffer, track.id);
         }
       } else {
         // No-metadata branch: copy the buffered temp directly onto the
@@ -2399,7 +2465,10 @@ class SyncCoreImpl {
         if (info?.name) {
           const safeName = info.name.replace(/[<>:"/\\|?*]/g, '_');
           const m3u8Path = `${destinationPath}/${safeName}.m3u8`;
-          if (await this.deps.fs.exists(m3u8Path)) {
+          if (
+            (await this.deps.fs.exists(m3u8Path)) &&
+            (await this.isOurPlaylist(destinationPath, m3u8Path, playlistId))
+          ) {
             await this.deps.fs.unlink(m3u8Path);
           }
         }
@@ -2433,7 +2502,15 @@ class SyncCoreImpl {
     }
     const ownedByTrackId = new Map<string, SyncedTrackRecord>();
     for (const rec of owned.values()) ownedByTrackId.set(rec.trackId, rec);
-    const coverOwnedDirs = new Set<string>();
+    // Folder -> sizes of the cover.jpg a sync wrote there (from all records).
+    const coverSizes = new Map<string, Set<number>>();
+    for (const rec of owned.values()) {
+      if (rec.coverWrittenSize == null) continue;
+      const dir = path.posix.dirname(normalizeOwnedPath(rec.destinationPath));
+      const sizes = coverSizes.get(dir) ?? new Set<number>();
+      sizes.add(rec.coverWrittenSize);
+      coverSizes.set(dir, sizes);
+    }
 
     // Step 3: Delete audio files not referenced by any remaining M3U8
     for (const track of tracks) {
@@ -2459,16 +2536,27 @@ class SyncCoreImpl {
           continue; // outside the destination: be conservative
         }
 
-        // AC-6: Delete the .lrc sidecar only when the sync wrote it.
-        if (rec.lyricsMode === 'lrc') {
+        // A file that changed after the sync wrote it belongs to the user now.
+        if (
+          rec.writtenSize != null &&
+          (await this.deps.fs.stat(outputPath)).size !== rec.writtenSize
+        ) {
+          this.log.debug(`Kept a changed file: ${scrubPath(outputPath)}`);
+          continue;
+        }
+
+        // AC-6: Delete the .lrc sidecar only when the sync wrote it (its size is on record).
+        if (rec.lrcWrittenSize != null) {
           const lrcPath = outputPath.replace(/\.[^.]+$/, '.lrc');
-          if (await this.deps.fs.exists(lrcPath)) {
+          if (
+            (await this.deps.fs.exists(lrcPath)) &&
+            (await this.deps.fs.stat(lrcPath)).size === rec.lrcWrittenSize
+          ) {
             await this.deps.fs.unlink(lrcPath);
           }
         }
 
         await this.deps.fs.unlink(outputPath);
-        if (rec.coverArtMode === 'companion') coverOwnedDirs.add(outputDir);
         dirsToClean.add(outputDir);
         removed++;
         removedTrackIds.push(track.id);
@@ -2481,8 +2569,9 @@ class SyncCoreImpl {
 
     // AC-3: Remove cover.jpg from directories that are now empty of audio files,
     // but only where a sync wrote it (companion mode).
-    for (const dir of coverOwnedDirs) {
-      await this.cleanCoverIfDirEmpty(dir);
+    for (const dir of dirsToClean) {
+      const sizes = coverSizes.get(dir);
+      if (sizes) await this.cleanCoverIfDirEmpty(dir, sizes);
     }
 
     // Clean up empty directories (deepest first)
@@ -3057,6 +3146,31 @@ class SyncCoreImpl {
    * Generate M3U8 playlist files in the destination root.
    * Each file uses relative paths to audio files under lib/.
    */
+  /**
+   * A playlist file is ours when it is absent, carries our marker on its
+   * second line, or predates the marker and a sync recorded this playlist for
+   * the destination. Anything else is the user's.
+   */
+  private async isOurPlaylist(
+    destinationPath: string,
+    m3u8Path: string,
+    playlistId: string,
+  ): Promise<boolean> {
+    if (!(await this.deps.fs.exists(m3u8Path))) return true;
+    try {
+      const content = (await this.deps.fs.readFile(m3u8Path)).toString('utf8');
+      const secondLine = content.split(/\r?\n/)[1] ?? '';
+      if (secondLine.startsWith(PLAYLIST_MARKER_PREFIX)) return true;
+    } catch {
+      return false;
+    }
+    try {
+      return getItemIdsPredatingPlaylistMarker(destinationPath).has(playlistId);
+    } catch {
+      return false;
+    }
+  }
+
   private async generateM3u8Files(
     playlistIds: string[],
     destinationPath: string,
@@ -3073,7 +3187,14 @@ class SyncCoreImpl {
         const safeName = playlistName.replace(/[<>:"/\\|?*]/g, '_');
         const m3u8Path = `${destinationPath}/${safeName}.m3u8`;
 
-        const lines = ['#EXTM3U'];
+        // An existing playlist with this name that no sync wrote is the user's.
+        if (!(await this.isOurPlaylist(destinationPath, m3u8Path, playlistId))) {
+          this.keptPlaylists++;
+          this.log.info(`Kept an existing playlist file: ${safeName}.m3u8`);
+          continue;
+        }
+
+        const lines = ['#EXTM3U', PLAYLIST_MARKER];
         for (const track of tracks) {
           if (!track.path || !this.serverRootPath) continue;
 
@@ -3108,7 +3229,7 @@ class SyncCoreImpl {
         }
 
         await this.deps.fs.writeFile(m3u8Path, Buffer.from(lines.join('\n') + '\n', 'utf8'));
-        this.log.info(`M3U8 written: ${safeName}.m3u8 (${lines.length - 1} tracks)`);
+        this.log.info(`M3U8 written: ${safeName}.m3u8 (${lines.length - 2} tracks)`);
       } catch (error) {
         this.log.warn(
           `M3U8 generation failed for playlist ${playlistId}: ${error instanceof Error ? error.message : 'unknown error'}`,
@@ -3163,6 +3284,113 @@ class SyncCoreImpl {
    * that as "nothing is known to be ours" and delete nothing.
    */
   private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
+  private ownedByTrackId = new Map<string, SyncedTrackRecord>();
+  private keptTracks = 0;
+  private keptPlaylists = 0;
+  /** Per folder: sizes of the cover.jpg that earlier syncs wrote there. */
+  private coverSizesByDir = new Map<string, Set<number>>();
+  /** Folders whose cover.jpg this run wrote or confirmed, with its size. */
+  private coverOfThisRun = new Map<string, number>();
+  /** Sizes of side files written during this run, saved with the track. */
+  private pendingSizes = new Map<string, { lrc?: number; cover?: number }>();
+
+  private indexOwnedRecords(records: SyncedTrackRecord[]): void {
+    this.ownedRecordsCache = new Map(
+      records.map((rec) => [normalizeOwnedPath(rec.destinationPath), rec]),
+    );
+    this.ownedByTrackId = new Map(records.map((rec) => [rec.trackId, rec]));
+    this.coverSizesByDir = new Map();
+    this.coverOfThisRun = new Map();
+    this.pendingSizes = new Map();
+    this.keptTracks = 0;
+    this.keptPlaylists = 0;
+    for (const rec of records) {
+      if (rec.coverWrittenSize == null) continue;
+      const dir = path.posix.dirname(normalizeOwnedPath(rec.destinationPath));
+      const sizes = this.coverSizesByDir.get(dir) ?? new Set<number>();
+      sizes.add(rec.coverWrittenSize);
+      this.coverSizesByDir.set(dir, sizes);
+    }
+  }
+
+  /**
+   * Whether the file at `p` is one a sync wrote and nobody changed since:
+   * 'absent' (nothing there), 'ours' (a record for this exact path, and the
+   * size is still the one written) or 'foreign' (anything else).
+   */
+  private async classifyAudioPath(p: string): Promise<'absent' | 'ours' | 'foreign'> {
+    if (!(await this.deps.fs.exists(p))) return 'absent';
+    const rec = this.ownedRecordsCache?.get(normalizeOwnedPath(p));
+    if (!rec) return 'foreign';
+    if (rec.writtenSize == null) return 'ours'; // record from before sizes were stored
+    return (await this.deps.fs.stat(p)).size === rec.writtenSize ? 'ours' : 'foreign';
+  }
+
+  /** True when the file a record points at exists but is no longer the size we wrote. */
+  private async recordFileModified(rec: SyncedTrackRecord): Promise<boolean> {
+    if (rec.writtenSize == null) return false;
+    if (!(await this.deps.fs.exists(rec.destinationPath))) return false;
+    return (await this.deps.fs.stat(rec.destinationPath)).size !== rec.writtenSize;
+  }
+
+  private notePending(trackId: string, sizes: { lrc?: number; cover?: number }): void {
+    this.pendingSizes.set(trackId, { ...this.pendingSizes.get(trackId), ...sizes });
+  }
+
+  private keptExistingResult() {
+    return {
+      retagged: false,
+      moved: false,
+      processed: false,
+      skipped: false,
+      lyricsAdded: 0,
+      converted: false,
+      keptExisting: true,
+    };
+  }
+
+  private updateSizes(
+    destinationPath: string,
+    trackId: string,
+    sizes: {
+      writtenSize?: number | null;
+      lrcWrittenSize?: number | null;
+      coverWrittenSize?: number | null;
+    },
+  ): void {
+    try {
+      const fn =
+        this.deps.db?.updateSyncedTrackSizes ??
+        (this.deps.mockUpsert || this.deps.db ? undefined : updateSyncedTrackSizes);
+      fn?.(destinationPath, trackId, sizes);
+    } catch (error) {
+      // A missing size only makes the next sync more careful with the file.
+      void error;
+    }
+  }
+
+  /**
+   * Call after the LAST change to a track's files in this run (tags, lyrics,
+   * ReplayGain): stores the size on disk so the next sync can tell our file
+   * from one the user changed.
+   */
+  private async finalizeTrack(
+    destinationPath: string,
+    trackId: string,
+    audioPath: string,
+  ): Promise<void> {
+    const sizes: { writtenSize?: number; lrcWrittenSize?: number; coverWrittenSize?: number } = {};
+    try {
+      sizes.writtenSize = (await this.deps.fs.stat(audioPath)).size;
+    } catch {
+      /* file gone: leave the size alone */
+    }
+    const pending = this.pendingSizes.get(trackId);
+    if (pending?.lrc !== undefined) sizes.lrcWrittenSize = pending.lrc;
+    if (pending?.cover !== undefined) sizes.coverWrittenSize = pending.cover;
+    this.pendingSizes.delete(trackId);
+    this.updateSizes(destinationPath, trackId, sizes);
+  }
 
   private async loadOwnedRecords(destinationPath: string): Promise<Map<string, SyncedTrackRecord>> {
     const getTracks = this.deps.db?.getSyncedTracksForDevice ?? getSyncedTracksForDevice;
@@ -3216,10 +3444,13 @@ class SyncCoreImpl {
    * from its records) once lyrics are embedded instead. A .lrc that no sync
    * recorded is the user's and stays.
    */
-  private async cleanLrcFilesForEmbedMode(lrcPaths: string[]): Promise<void> {
-    for (const lrcPath of lrcPaths) {
+  private async cleanLrcFilesForEmbedMode(lrcPaths: Map<string, number>): Promise<void> {
+    for (const [lrcPath, writtenSize] of lrcPaths) {
       try {
-        if (await this.deps.fs.exists(lrcPath)) {
+        if (
+          (await this.deps.fs.exists(lrcPath)) &&
+          (await this.deps.fs.stat(lrcPath)).size === writtenSize
+        ) {
           await this.deps.fs.unlink(lrcPath);
           this.log.debug(`Removed stale LRC: ${scrubPath(lrcPath)}`);
         }
@@ -3233,7 +3464,7 @@ class SyncCoreImpl {
    * AC-3: Remove cover.jpg from a directory if it has no audio files.
    * Called after track deletion to clean up stale covers from now-empty dirs.
    */
-  private async cleanCoverIfDirEmpty(dir: string): Promise<void> {
+  private async cleanCoverIfDirEmpty(dir: string, writtenSizes: Set<number>): Promise<void> {
     try {
       const entries = await this.deps.fs.readdir(dir);
       const hasAudio = ALL_AUDIO_EXTENSIONS.some((ext) =>
@@ -3242,7 +3473,10 @@ class SyncCoreImpl {
       if (hasAudio) return; // directory still has audio files, keep cover.jpg
 
       const coverPath = `${dir}/cover.jpg`;
-      if (await this.deps.fs.exists(coverPath)) {
+      if (
+        (await this.deps.fs.exists(coverPath)) &&
+        writtenSizes.has((await this.deps.fs.stat(coverPath)).size)
+      ) {
         await this.deps.fs.unlink(coverPath);
         this.log.debug(`Removed cover.jpg from empty directory: ${scrubPath(dir)}`);
       }
@@ -3258,12 +3492,14 @@ class SyncCoreImpl {
    * AC-4: Scoped to DB-tracked track directories only (no global filesystem walk).
    */
   private async cleanCoverFilesForNonCompanionMode(
-    _destinationPath: string,
-    coverJpgPaths: string[],
+    coverDirs: Map<string, Set<number>>,
   ): Promise<void> {
-    for (const coverPath of coverJpgPaths) {
+    for (const [dir, writtenSizes] of coverDirs) {
+      const coverPath = `${dir}/cover.jpg`;
       try {
-        const exists = await this.deps.fs.exists(coverPath);
+        const exists =
+          (await this.deps.fs.exists(coverPath)) &&
+          writtenSizes.has((await this.deps.fs.stat(coverPath)).size);
         if (exists) {
           await this.deps.fs.unlink(coverPath);
           this.log.debug(`Removed stale cover.jpg: ${scrubPath(coverPath)}`);
@@ -3463,10 +3699,31 @@ class SyncCoreImpl {
    * pipeline is sequential so the race doesn't materialise, but adding
    * before the await would silently break a future concurrent path.
    */
-  private async writeCompanionCover(dir: string, coverBuffer: Buffer): Promise<void> {
-    if (this.processedCoverDirs.has(dir)) return;
+  private async writeCompanionCover(
+    dir: string,
+    coverBuffer: Buffer,
+    trackId: string,
+  ): Promise<void> {
+    const sizeThisRun = this.coverOfThisRun.get(dir);
+    if (this.processedCoverDirs.has(dir)) {
+      if (sizeThisRun !== undefined) this.notePending(trackId, { cover: sizeThisRun });
+      return;
+    }
     try {
-      await this.deps.fs.writeFile(`${dir}/cover.jpg`, coverBuffer);
+      const coverPath = `${dir}/cover.jpg`;
+      // An existing cover.jpg is replaced only when a sync wrote it (a record
+      // holds its size); otherwise it is the user's and stays.
+      if (await this.deps.fs.exists(coverPath)) {
+        const sizes = this.coverSizesByDir.get(normalizeOwnedPath(dir));
+        if (!sizes?.has((await this.deps.fs.stat(coverPath)).size)) {
+          this.processedCoverDirs.add(dir);
+          this.log.debug(`Kept existing cover.jpg: ${scrubPath(dir)}/cover.jpg`);
+          return;
+        }
+      }
+      await this.deps.fs.writeFile(coverPath, coverBuffer);
+      this.coverOfThisRun.set(dir, coverBuffer.length);
+      this.notePending(trackId, { cover: coverBuffer.length });
       this.processedCoverDirs.add(dir);
       this.log.debug(`Companion cover written: ${scrubPath(dir)}/cover.jpg`);
     } catch (err) {
@@ -3494,7 +3751,21 @@ class SyncCoreImpl {
       if (lyricsMode === 'lrc') {
         // Write LRC sidecar file alongside the audio
         const lrcPath = outputPath.replace(/\.[^.]+$/, '.lrc');
-        await this.deps.fs.writeFile(lrcPath, Buffer.from(lyrics, 'utf8'));
+        // An existing .lrc is replaced only when a sync wrote it (a record holds
+        // its size); otherwise it is the user's and stays.
+        if (await this.deps.fs.exists(lrcPath)) {
+          const rec =
+            this.ownedRecordsCache?.get(normalizeOwnedPath(outputPath)) ??
+            this.ownedByTrackId.get(track.id);
+          const existingSize = (await this.deps.fs.stat(lrcPath)).size;
+          if (rec?.lrcWrittenSize == null || rec.lrcWrittenSize !== existingSize) {
+            this.log.debug(`Kept existing LRC: ${scrubPath(lrcPath)}`);
+            return 0;
+          }
+        }
+        const lrcBuffer = Buffer.from(lyrics, 'utf8');
+        await this.deps.fs.writeFile(lrcPath, lrcBuffer);
+        this.notePending(track.id, { lrc: lrcBuffer.length });
         this.log.debug(`LRC file written: ${scrubPath(lrcPath)}`);
         return 1;
       }

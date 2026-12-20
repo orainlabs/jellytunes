@@ -285,6 +285,10 @@ export interface SyncResult {
   tracksConverted: number;
   /** Number of tracks skipped (already up-to-date on device) */
   tracksSkipped: number;
+  /** Tracks left alone because a file of the user's was already in their place. */
+  tracksKeptExisting?: number;
+  /** Playlist files left alone because they are not ours. */
+  playlistsKeptExisting?: number;
   /** Number of tracks re-tagged (metadata-only update, no re-download) */
   tracksRetagged: number;
   /** Number of tracks moved/renamed (album rename detected) */

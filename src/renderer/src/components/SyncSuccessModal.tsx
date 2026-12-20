@@ -9,6 +9,7 @@ interface SyncError {
 interface SyncSuccessModalProps {
   tracksCopied: number;
   tracksSkipped: number;
+  keptExisting?: number;
   tracksRetagged: number;
   lyricsAdded?: number;
   removed: number;
@@ -35,6 +36,7 @@ const CTAS = [
 export function SyncSuccessModal({
   tracksCopied,
   tracksSkipped,
+  keptExisting = 0,
   tracksRetagged,
   lyricsAdded,
   removed,
@@ -52,7 +54,7 @@ export function SyncSuccessModal({
   //   - success         = no errors AND no failures → "Sync complete"
   //   - partialSuccess  = at least one error AND (some copied OR up-to-date) → "Sync completed with errors"
   //   - failed          = at least one error AND nothing copied nor up-to-date → "Sync failed"
-  const hasProgress = tracksCopied > 0 || tracksSkipped > 0;
+  const hasProgress = tracksCopied > 0 || tracksSkipped > 0 || keptExisting > 0;
   const success = errors.length === 0;
   const partialSuccess = errors.length > 0 && hasProgress;
 
@@ -147,6 +149,15 @@ export function SyncSuccessModal({
             {tracksSkipped > 0 && (
               <p>
                 Skipped (up-to-date): <span className="text-on_surface">{tracksSkipped}</span>
+              </p>
+            )}
+            {keptExisting > 0 && (
+              <p>
+                Left as they were:{' '}
+                <span className="text-on_surface">
+                  {keptExisting} {keptExisting === 1 ? 'file' : 'files'} already on the device that
+                  JellyTunes did not create
+                </span>
               </p>
             )}
             {removed > 0 && (

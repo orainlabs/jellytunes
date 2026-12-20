@@ -54,6 +54,12 @@ export interface SyncedTrackRecord {
   serverPath: string | null;
   serverRootPath: string | null;
   syncedAt: string;
+  /** Size of the audio file as the last sync left it. null on rows from before this column. */
+  writtenSize: number | null;
+  /** Size of the sidecar .lrc a sync wrote for this track. null: none written (or unknown). */
+  lrcWrittenSize: number | null;
+  /** Size of the companion cover.jpg a sync wrote in this track's folder. null: none written. */
+  coverWrittenSize: number | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +136,15 @@ export function initDatabase(): void {
     db.exec('ALTER TABLE synced_files ADD COLUMN item_type TEXT');
   }
 
+  // Playlist files carry a marker since this column was added. Rows that exist
+  // when it is added predate the marker and may vouch for an unmarked .m3u8;
+  // every later row has 0. Runs once: the UPDATE sits inside the branch that
+  // adds the column.
+  if (!columnExists(db, 'synced_files', 'predates_marker')) {
+    db.exec('ALTER TABLE synced_files ADD COLUMN predates_marker INTEGER NOT NULL DEFAULT 0');
+    db.exec('UPDATE synced_files SET predates_marker = 1');
+  }
+
   // Migration: add server_root_path column if it doesn't exist (for stable path comparison)
   if (!columnExists(db, 'synced_tracks', 'server_root_path')) {
     db.exec('ALTER TABLE synced_tracks ADD COLUMN server_root_path TEXT');
@@ -145,6 +160,14 @@ export function initDatabase(): void {
   // Migration: add lyrics_mode column for tracking lyrics sync mode per track
   if (!columnExists(db, 'synced_tracks', 'lyrics_mode')) {
     db.exec("ALTER TABLE synced_tracks ADD COLUMN lyrics_mode TEXT NOT NULL DEFAULT 'off'");
+  }
+
+  // Migration: sizes of the files a sync wrote, so a file the user changed or
+  // replaced afterwards is never overwritten or deleted. Old rows keep NULL.
+  for (const column of ['written_size', 'lrc_written_size', 'cover_written_size']) {
+    if (!columnExists(db, 'synced_tracks', column)) {
+      db.exec(`ALTER TABLE synced_tracks ADD COLUMN ${column} INTEGER`);
+    }
   }
 
   log.info('Database ready');
@@ -244,6 +267,19 @@ export function getSyncedItemIds(mountPoint: string): Set<string> {
 
   const rows = database
     .prepare('SELECT item_id FROM synced_files WHERE device_id = ?')
+    .all(device.id) as { item_id: string }[];
+  return new Set(rows.map((r) => r.item_id));
+}
+
+/** Items recorded before playlist files carried a marker (see the migration). */
+export function getItemIdsPredatingPlaylistMarker(mountPoint: string): Set<string> {
+  const database = requireDb();
+  const device = database
+    .prepare('SELECT id FROM devices WHERE mount_point = ?')
+    .get(mountPoint) as { id: number } | undefined;
+  if (!device) return new Set();
+  const rows = database
+    .prepare('SELECT item_id FROM synced_files WHERE device_id = ? AND predates_marker = 1')
     .all(device.id) as { item_id: string }[];
   return new Set(rows.map((r) => r.item_id));
 }
@@ -406,6 +442,7 @@ export function upsertSyncedTrack(
   serverPath: string | null,
   serverRootPath: string | null,
   lyricsMode: string = 'off',
+  writtenSize: number | null = null,
 ): void {
   const database = requireDb();
   // Auto-register device if not yet in DB — must exist before we can insert tracks
@@ -414,8 +451,8 @@ export function upsertSyncedTrack(
   database
     .prepare(
       `
-      INSERT INTO synced_tracks (device_id, item_id, track_id, destination_path, file_size, metadata_hash, cover_art_mode, encoded_bitrate, server_path, server_root_path, lyrics_mode, synced_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      INSERT INTO synced_tracks (device_id, item_id, track_id, destination_path, file_size, metadata_hash, cover_art_mode, encoded_bitrate, server_path, server_root_path, lyrics_mode, written_size, synced_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
       ON CONFLICT(device_id, track_id) DO UPDATE SET
         destination_path = excluded.destination_path,
         file_size = excluded.file_size,
@@ -425,6 +462,7 @@ export function upsertSyncedTrack(
         server_path = excluded.server_path,
         server_root_path = excluded.server_root_path,
         lyrics_mode = excluded.lyrics_mode,
+        written_size = COALESCE(excluded.written_size, written_size),
         synced_at = datetime('now')
     `,
     )
@@ -440,7 +478,44 @@ export function upsertSyncedTrack(
       serverPath,
       serverRootPath,
       lyricsMode,
+      writtenSize,
     );
+}
+
+export interface SyncedTrackSizes {
+  /** undefined leaves the column as it is; null clears it. */
+  writtenSize?: number | null;
+  lrcWrittenSize?: number | null;
+  coverWrittenSize?: number | null;
+}
+
+/**
+ * Record the size of what a sync wrote for a track (audio, .lrc, cover.jpg).
+ * Only the keys given are changed.
+ */
+export function updateSyncedTrackSizes(
+  mountPoint: string,
+  trackId: string,
+  sizes: SyncedTrackSizes,
+): void {
+  const columns: [string, number | null][] = [];
+  if (sizes.writtenSize !== undefined) columns.push(['written_size', sizes.writtenSize]);
+  if (sizes.lrcWrittenSize !== undefined) columns.push(['lrc_written_size', sizes.lrcWrittenSize]);
+  if (sizes.coverWrittenSize !== undefined) {
+    columns.push(['cover_written_size', sizes.coverWrittenSize]);
+  }
+  if (columns.length === 0) return;
+  const database = requireDb();
+  const device = database
+    .prepare('SELECT id FROM devices WHERE mount_point = ?')
+    .get(mountPoint) as { id: number } | undefined;
+  if (!device) return;
+  database
+    .prepare(
+      `UPDATE synced_tracks SET ${columns.map(([c]) => `${c} = ?`).join(', ')}
+       WHERE device_id = ? AND track_id = ?`,
+    )
+    .run(...columns.map(([, v]) => v), device.id, trackId);
 }
 
 /**
@@ -461,7 +536,9 @@ export function getSyncedTracksForDevice(mountPoint: string): SyncedTrackRecord[
              metadata_hash AS metadataHash, cover_art_mode AS coverArtMode,
              lyrics_mode AS lyricsMode,
              encoded_bitrate AS encodedBitrate, server_path AS serverPath,
-             server_root_path AS serverRootPath, synced_at AS syncedAt
+             server_root_path AS serverRootPath, synced_at AS syncedAt,
+             written_size AS writtenSize, lrc_written_size AS lrcWrittenSize,
+             cover_written_size AS coverWrittenSize
       FROM synced_tracks
       WHERE device_id = ?
     `,
@@ -488,7 +565,9 @@ export function getSyncedTracksForItem(mountPoint: string, itemId: string): Sync
              metadata_hash AS metadataHash, cover_art_mode AS coverArtMode,
              lyrics_mode AS lyricsMode,
              encoded_bitrate AS encodedBitrate, server_path AS serverPath,
-             server_root_path AS serverRootPath, synced_at AS syncedAt
+             server_root_path AS serverRootPath, synced_at AS syncedAt,
+             written_size AS writtenSize, lrc_written_size AS lrcWrittenSize,
+             cover_written_size AS coverWrittenSize
       FROM synced_tracks
       WHERE device_id = ? AND item_id = ?
     `,
