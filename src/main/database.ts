@@ -316,6 +316,39 @@ export function getRecentSyncHistory(limit = 10): SyncHistoryEntry[] {
     .all(limit) as SyncHistoryEntry[];
 }
 
+/**
+ * Drop the item rows (what the UI lists as synced) without touching the
+ * per-track records, which stay until their file is gone.
+ */
+export function removeSyncedItemRows(mountPoint: string, itemIds: string[]): void {
+  if (itemIds.length === 0) return;
+  const database = requireDb();
+  const device = database
+    .prepare('SELECT id FROM devices WHERE mount_point = ?')
+    .get(mountPoint) as { id: number } | undefined;
+  if (!device) return;
+  const stmt = database.prepare('DELETE FROM synced_files WHERE device_id = ? AND item_id = ?');
+  database.transaction((ids: string[]) => {
+    for (const id of ids) stmt.run(device.id, id);
+  })(itemIds);
+}
+
+/**
+ * Drop the records of tracks whose file is gone.
+ */
+export function removeSyncedTracks(mountPoint: string, trackIds: string[]): void {
+  if (trackIds.length === 0) return;
+  const database = requireDb();
+  const device = database
+    .prepare('SELECT id FROM devices WHERE mount_point = ?')
+    .get(mountPoint) as { id: number } | undefined;
+  if (!device) return;
+  const stmt = database.prepare('DELETE FROM synced_tracks WHERE device_id = ? AND track_id = ?');
+  database.transaction((ids: string[]) => {
+    for (const id of ids) stmt.run(device.id, id);
+  })(trackIds);
+}
+
 export function removeSyncedItems(mountPoint: string, itemIds: string[]): void {
   if (itemIds.length === 0) return;
   const database = requireDb();

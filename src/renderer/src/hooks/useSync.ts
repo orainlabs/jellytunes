@@ -208,6 +208,8 @@ export function useSync({
         ...genreIds,
       ].filter(Boolean);
       const toDeleteIds = buildToDeleteIds();
+      let removeErrors: { trackName: string; message: string }[] = [];
+      let removedCount = 0;
 
       if (toDeleteIds.length > 0) {
         setSyncProgress({
@@ -217,7 +219,7 @@ export function useSync({
           phase: 'fetching',
         });
         const deleteTypesMap = buildDeleteTypesMap(toDeleteIds);
-        await window.api.removeItems({
+        const removal = await window.api.removeItems({
           serverUrl: jellyfinConfig.url,
           apiKey: jellyfinConfig.apiKey,
           userId,
@@ -225,6 +227,8 @@ export function useSync({
           itemTypes: deleteTypesMap,
           destinationPath: syncFolder,
         });
+        removeErrors = removal.errors.map((message) => ({ trackName: '', message }));
+        removedCount = removal.removed;
       }
 
       // Delete-only operation: nothing left to sync
@@ -239,8 +243,8 @@ export function useSync({
           tracksSkipped: 0,
           tracksRetagged: 0,
           lyricsAdded: 0,
-          removed: toDeleteIds.length,
-          errors: [],
+          removed: removedCount,
+          errors: removeErrors,
           lyricsMode,
         });
         return;
@@ -269,8 +273,8 @@ export function useSync({
           tracksSkipped: result.tracksSkipped ?? 0,
           tracksRetagged: result.tracksRetagged ?? 0,
           lyricsAdded: result.lyricsAdded,
-          removed: toDeleteIds.length,
-          errors: result.errors,
+          removed: removedCount,
+          errors: [...removeErrors, ...result.errors],
           lyricsMode,
         });
         // Re-run analyzeDiff in background to update out-of-sync indicators
@@ -305,8 +309,8 @@ export function useSync({
             tracksSkipped: result.tracksSkipped ?? 0,
             tracksRetagged: result.tracksRetagged ?? 0,
             lyricsAdded: result.lyricsAdded,
-            removed: toDeleteIds.length,
-            errors: result.errors,
+            removed: removedCount,
+            errors: [...removeErrors, ...result.errors],
             lyricsMode,
           });
           void revalidateDevice({ coverArtMode });
@@ -317,7 +321,7 @@ export function useSync({
             tracksRetagged: 0,
             lyricsAdded: 0,
             removed: 0,
-            errors: result.errors,
+            errors: [...removeErrors, ...result.errors],
           });
         }
       }

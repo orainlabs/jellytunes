@@ -974,6 +974,7 @@ class SyncCoreImpl {
       };
       return syncResult;
     } finally {
+      this.ownedRecordsCache = null;
       unsubscribe();
       // ORAIN-0740 cycle 2 (HIGH): [sync-end] must ALWAYS follow [sync-start].
       // Previously the emission lived in index.ts after `await syncCore.sync(...)`,
@@ -1124,6 +1125,10 @@ class SyncCoreImpl {
     for (const rec of allSyncedRecords) {
       syncedByTrackId.set(rec.trackId, rec);
     }
+    // Loaded once here; findOwnedAlternateFormats reads it per track.
+    this.ownedRecordsCache = new Map(
+      allSyncedRecords.map((rec) => [normalizeOwnedPath(rec.destinationPath), rec]),
+    );
 
     await runWithConcurrency(tracks, concurrency, async (track) => {
       if (this.cancellation.isCancelled()) return;
@@ -2357,8 +2362,8 @@ class SyncCoreImpl {
     itemIds: string[],
     itemTypes: Map<string, ItemType>,
     destinationPath: string,
-  ): Promise<{ removed: number; errors: string[] }> {
-    if (itemIds.length === 0) return { removed: 0, errors: [] };
+  ): Promise<{ removed: number; errors: string[]; removedTrackIds: string[] }> {
+    if (itemIds.length === 0) return { removed: 0, errors: [], removedTrackIds: [] };
 
     const { tracks: rawTracks } = await this.deps.api.getTracksForItems(itemIds, itemTypes);
     const tracks = deduplicateTracks(rawTracks);
@@ -2371,6 +2376,9 @@ class SyncCoreImpl {
 
     const errors: string[] = [];
     let removed = 0;
+    // Tracks whose file is gone (removed now, or already missing): their
+    // records can be dropped. Kept or failed files keep their record.
+    const removedTrackIds: string[] = [];
     const dirsToClean = new Set<string>();
 
     // Step 1: Delete M3U8 files for playlist items being removed
@@ -2390,7 +2398,7 @@ class SyncCoreImpl {
       }
     }
 
-    if (tracks.length === 0) return { removed: 0, errors: [] };
+    if (tracks.length === 0) return { removed: 0, errors: [], removedTrackIds: [] };
 
     // Only files that a sync recorded for this exact track are removed. If the
     // records or a playlist on the device cannot be read, nothing is removed.
@@ -2405,6 +2413,7 @@ class SyncCoreImpl {
     } catch (error) {
       return {
         removed: 0,
+        removedTrackIds: [],
         errors: [
           `Nothing was removed because the sync records or a playlist on the device could not be read: ${
             error instanceof Error ? error.message : 'Unknown error'
@@ -2424,16 +2433,20 @@ class SyncCoreImpl {
         if (!rec) continue; // never synced to this device: not ours
         const outputPath = normalizeOwnedPath(rec.destinationPath);
         const outputDir = path.posix.dirname(outputPath);
-        if (!(await this.deps.fs.exists(outputPath))) continue;
+        if (!(await this.deps.fs.exists(outputPath))) {
+          removedTrackIds.push(track.id); // already gone: the record is stale
+          continue;
+        }
 
-        // Compute relative path for this specific file (respecting actual extension)
-        if (this.serverRootPath && track.path) {
-          const baseRelative = getRelativePath(track.path, this.serverRootPath);
-          const ext = outputPath.match(/\.[^.]+$/)?.[0] ?? '';
-          const relativePath = baseRelative.replace(/\.[^.]+$/, ext);
+        // A playlist on the device may reference this file. Compare the
+        // recorded path relative to the destination, which is exactly what
+        // the playlist lines hold (shortened or sanitised names included).
+        const destRoot = normalizeOwnedPath(destinationPath).replace(/\/+$/, '');
+        if (outputPath.startsWith(`${destRoot}/`)) {
+          const relativePath = outputPath.slice(destRoot.length + 1);
           if (protectedPaths.has(relativePath)) continue; // referenced elsewhere
         } else if (protectedPaths.size > 0) {
-          continue; // can't compute relative path, be conservative
+          continue; // outside the destination: be conservative
         }
 
         // AC-6: Delete the .lrc sidecar only when the sync wrote it.
@@ -2448,6 +2461,7 @@ class SyncCoreImpl {
         if (rec.coverArtMode === 'companion') coverOwnedDirs.add(outputDir);
         dirsToClean.add(outputDir);
         removed++;
+        removedTrackIds.push(track.id);
       } catch (error) {
         errors.push(
           `Failed to remove "${track.name}": ${error instanceof Error ? error.message : 'Unknown error'}`,
@@ -2467,7 +2481,7 @@ class SyncCoreImpl {
       await this.cleanEmptyDir(dir, destinationPath);
     }
 
-    return { removed, errors };
+    return { removed, errors, removedTrackIds };
   }
 
   /**
@@ -2487,7 +2501,7 @@ class SyncCoreImpl {
         const content = await this.deps.fs.readFile(`${destinationPath}/${m3u8File}`);
         for (const line of content.toString('utf8').split('\n')) {
           const trimmed = line.trim();
-          if (trimmed && !trimmed.startsWith('#')) referenced.add(trimmed);
+          if (trimmed && !trimmed.startsWith('#')) referenced.add(normalizeOwnedPath(trimmed));
         }
       } catch (error) {
         // An unreadable playlist must not silently drop its protection.
@@ -3138,6 +3152,8 @@ class SyncCoreImpl {
    * normalised path. Throws when the database cannot be read: callers treat
    * that as "nothing is known to be ours" and delete nothing.
    */
+  private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
+
   private async loadOwnedRecords(destinationPath: string): Promise<Map<string, SyncedTrackRecord>> {
     const getTracks = this.deps.db?.getSyncedTracksForDevice ?? getSyncedTracksForDevice;
     const records = await Promise.resolve(getTracks(destinationPath));
@@ -3157,7 +3173,7 @@ class SyncCoreImpl {
   ): Promise<string[]> {
     let owned: Map<string, SyncedTrackRecord>;
     try {
-      owned = await this.loadOwnedRecords(destinationPath);
+      owned = this.ownedRecordsCache ?? (await this.loadOwnedRecords(destinationPath));
     } catch {
       return [];
     }
@@ -3730,7 +3746,7 @@ export interface SyncCore {
     itemIds: string[],
     itemTypes: Map<string, ItemType>,
     destinationPath: string,
-  ): Promise<{ removed: number; errors: string[] }>;
+  ): Promise<{ removed: number; errors: string[]; removedTrackIds: string[] }>;
   testConnection(): Promise<{ success: boolean; error?: string }>;
   analyzeDiff(
     itemIds: string[],

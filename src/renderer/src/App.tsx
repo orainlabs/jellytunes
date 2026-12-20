@@ -369,13 +369,20 @@ function AppConnected({
   ) => {
     if (deleteFiles && connection.jellyfinConfig && connection.userId) {
       setIsRemovingDestination(true);
-      await window.api.clearDestination({
+      const cleared = await window.api.clearDestination({
         serverUrl: connection.jellyfinConfig.url,
         apiKey: connection.jellyfinConfig.apiKey,
         userId: connection.userId,
         destinationPath: path,
       });
       setIsRemovingDestination(false);
+      if (cleared.errors.length > 0) {
+        // Some files were kept or failed: keep the destination listed so the
+        // removal can be retried, and say why.
+        lib.setError(`Some files were not removed: ${cleared.errors[0]}`);
+        onDone();
+        return;
+      }
     }
     const dest = savedDestinations.find((d) => d.path === path);
     if (dest) removeDestination(dest.id);

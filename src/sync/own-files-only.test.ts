@@ -106,6 +106,7 @@ function makeCore(
   tracks: TrackInfo[],
   overrides: Partial<SyncDependencies['api']> = {},
   converterCopies = true,
+  config: typeof CONFIG = CONFIG,
 ): SyncCore {
   const converter = createMockConverter();
   if (converterCopies) {
@@ -130,10 +131,17 @@ function makeCore(
     ...overrides,
   });
   const deps: SyncDependencies = { api, fs: createNodeFileSystem(), converter };
-  return createTestSyncCore(CONFIG, deps);
+  return createTestSyncCore(config, deps);
 }
 
 const ITEMS = { ids: ['album-1'], types: new Map<string, ItemType>([['album-1', 'album']]) };
+
+/** Setup sync: must succeed, or the test says why before asserting anything else. */
+async function setupSync(core: SyncCore, options: Record<string, unknown> = {}) {
+  const result = await runSync(core, options);
+  expect(result.errors, JSON.stringify(result.errors)).toEqual([]);
+  return result;
+}
 
 function runSync(core: SyncCore, options: Record<string, unknown> = {}) {
   return core.sync({
@@ -211,7 +219,7 @@ describe('sync: replacing a track in another format', () => {
 
   it('keeps the previous file when the replacement download fails', async () => {
     // First sync copies the FLAC and records it as ours.
-    await runSync(makeCore([track(1)]));
+    await setupSync(makeCore([track(1)]));
     const flacPath = join(dest, 'Artist/Album/01 Song 1.flac');
     expect(existsSync(flacPath)).toBe(true);
     const before = snapshot(dest);
@@ -228,7 +236,7 @@ describe('sync: replacing a track in another format', () => {
   });
 
   it('still replaces the previous format of a file it wrote itself', async () => {
-    await runSync(makeCore([track(1)]));
+    await setupSync(makeCore([track(1)]));
     expect(existsSync(join(dest, 'Artist/Album/01 Song 1.flac'))).toBe(true);
 
     const result = await runSync(makeCore([track(1)]), { convertToMp3: true });
@@ -254,7 +262,7 @@ describe('removeItems: only what a sync recorded', () => {
   });
 
   it('still removes the tracks a sync recorded', async () => {
-    await runSync(makeCore(tracks));
+    await setupSync(makeCore(tracks));
     expect(getSyncedTracksForDevice(dest)).toHaveLength(2);
 
     const result = await makeCore(tracks).removeItems(ITEMS.ids, ITEMS.types, dest);
@@ -269,7 +277,7 @@ describe('removeItems: only what a sync recorded', () => {
     ['a cover.jpg', 'Artist/Album/cover.jpg'],
     ['a hidden file', 'Artist/Album/.my-notes'],
   ])("keeps %s of the user's in an album folder it empties", async (_label, rel) => {
-    await runSync(makeCore(tracks));
+    await setupSync(makeCore(tracks));
     const userFile = put(rel, 'belongs to the user');
     const before = snapshot(dest);
 
@@ -278,8 +286,36 @@ describe('removeItems: only what a sync recorded', () => {
     expectUserFilesUnchanged(before, [userFile]);
   });
 
+  it('keeps a track another playlist lists, in a multi-disc album, and drops its record only when removed', async () => {
+    const disc = (n: number): TrackInfo => ({
+      ...track(n),
+      path: `/media/music/Artist/Album/CD${n}/0${n} Song ${n}.flac`,
+    });
+    const multi = [disc(1), disc(2)];
+    await setupSync(makeCore(multi));
+    writeFileSync(join(dest, 'Mix.m3u8'), '#EXTM3U\nArtist/Album/CD1/01 Song 1.flac\n');
+    // The removal core has no configured root, so it detects one from the
+    // removed items alone (a deeper one than the sync used).
+    const { serverRootPath: _unused, ...noRoot } = CONFIG;
+    const result = await makeCore(multi, {}, true, noRoot as typeof CONFIG).removeItems(
+      ITEMS.ids,
+      ITEMS.types,
+      dest,
+    );
+
+    expect(existsSync(join(dest, 'Artist/Album/CD1/01 Song 1.flac'))).toBe(true);
+    expect(existsSync(join(dest, 'Artist/Album/CD2/02 Song 2.flac'))).toBe(false);
+    expect(result.removedTrackIds).toEqual(['t2']);
+  });
+
+  it('reports no removed track ids for files it kept', async () => {
+    put('Artist/Album/01 Song 1.flac', 'hand-copied');
+    const result = await makeCore(tracks).removeItems(ITEMS.ids, ITEMS.types, dest);
+    expect(result.removedTrackIds).toEqual([]);
+  });
+
   it('keeps every track when a playlist on the device cannot be read', async () => {
-    await runSync(makeCore(tracks));
+    await setupSync(makeCore(tracks));
     // A directory named like a playlist: readFile fails on every platform.
     mkdirSync(join(dest, 'Unreadable.m3u8'));
     const before = snapshot(dest);
@@ -299,12 +335,12 @@ describe('sync: switching lyrics to embedded', () => {
     // Our own sync writes sidecar lyrics for the album we sync.
     const lrcCore = (lyrics: string) =>
       makeCore([track(1)], { fetchLyrics: async () => lyrics } as never);
-    await runSync(lrcCore('[00:01.00] ours'), { lyricsMode: 'lrc' });
+    await setupSync(lrcCore('[00:01.00] ours'), { lyricsMode: 'lrc' });
     // The user has an unrelated album with a file of the same base name.
     const userLrc = put('Other Artist/Other Album/01 Song 1.lrc', '[00:01.00] not ours');
     const before = snapshot(dest);
 
-    await runSync(lrcCore('[00:01.00] ours'), { lyricsMode: 'embed' });
+    await setupSync(lrcCore('[00:01.00] ours'), { lyricsMode: 'embed' });
 
     expectUserFilesUnchanged(before, [userLrc]);
   });
