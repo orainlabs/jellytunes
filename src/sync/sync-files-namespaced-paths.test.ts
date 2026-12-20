@@ -38,6 +38,12 @@ describe('the \\\\?\\ prefix stays out of what users see', () => {
     expect(stripNamespacePrefix('failed for \\\\?\\R:\\a\\b.mp3')).toBe('failed for R:\\a\\b.mp3');
   });
 
+  it('keeps the leading double backslash of a network share', () => {
+    expect(stripNamespacePrefix('failed for \\\\?\\UNC\\nas\\share\\a.mp3')).toBe(
+      'failed for \\\\nas\\share\\a.mp3',
+    );
+  });
+
   it('an FFmpeg error naming a \\\\?\\ path shows <path> and no prefix', () => {
     const msg = ffmpegErrorMessage(
       1,
@@ -129,6 +135,28 @@ describe('the converter gives FFmpeg the namespaced path', () => {
     for (const args of calls) {
       expect(args[args.indexOf('-i') + 1]).toBe(ns(inFile('a.mp3')));
       expect(args[args.length - 1]).toMatch(/^NS:.*\.jtp-/);
+    }
+  });
+
+  it('does not prefix the cover temp file: a "?" makes FFmpeg trust its .jpg name and breaks a PNG cover', async () => {
+    const calls = captureArgs('win32');
+    const c = createFFmpegConverter();
+    const cover = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    await c.tagFile(inFile('a.mp3'), outFile('.jtp-g.mp3'), { title: 't' } as never, cover);
+    await c.convertStreamToMp3WithMeta(
+      inFile('a.flac'),
+      outFile('.jtp-h.mp3'),
+      '192k',
+      { title: 't' } as never,
+      cover,
+    );
+    expect(calls).toHaveLength(2);
+    for (const args of calls) {
+      const inputs = args.flatMap((a, i) => (args[i - 1] === '-i' ? [a] : []));
+      const coverArg = inputs.find((a) => a.includes('jt-cover-'))!;
+      expect(coverArg).toBeDefined();
+      expect(coverArg.startsWith('NS:')).toBe(false);
+      expect(coverArg.includes('?')).toBe(false);
     }
   });
 

@@ -64,7 +64,8 @@ export function toFfmpegPath(p: string, platform: NodeJS.Platform = process.plat
 
 /** Remove the `\\?\` prefix so users and logs never see it. */
 export function stripNamespacePrefix(text: string): string {
-  return text.replace(/\\\\[?.]\\/g, '');
+  // `\\?\UNC\nas\share` is `\\nas\share`: keep the leading `\\` of a network share.
+  return text.replace(/\\\\[?.]\\UNC\\/g, '\\\\').replace(/\\\\[?.]\\/g, '');
 }
 
 /**
@@ -731,7 +732,10 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         if (embedCover) {
           coverTempPath = `${os.tmpdir()}/jt-cover-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
           fs.writeFileSync(coverTempPath, embedCover);
-          args.push('-i', toFfmpegPath(coverTempPath));
+          // Not prefixed: a `?` in the path makes FFmpeg trust the `.jpg` extension
+          // instead of the content, which breaks a PNG cover. The file is in the
+          // system temp folder, so it never needs the long-path form.
+          args.push('-i', coverTempPath);
         }
 
         // Stream mapping and encoding — use -vn unless we have a video stream from cover art
@@ -848,7 +852,8 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           fs.writeFileSync(coverTempPath, embedCover);
           args.push(
             '-i',
-            toFfmpegPath(coverTempPath),
+            // Not prefixed, see convertStreamToMp3WithMeta: a `?` breaks PNG covers.
+            coverTempPath,
             '-map',
             '0:a',
             '-map',

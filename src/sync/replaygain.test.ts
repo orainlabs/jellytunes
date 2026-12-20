@@ -7,7 +7,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMockApiClient } from './sync-api';
-import { createMockConverter, createMockFileSystem } from './sync-files';
+import { createMockConverter, createMockFileSystem, toFfmpegPath } from './sync-files';
 import { createTestSyncCore, type SyncDependencies } from './sync-core';
 import type { SyncConfig, TrackInfo, ItemType } from './types';
 
@@ -348,7 +348,7 @@ describe('embedReplayGain FFmpeg integration', () => {
       );
 
       const ffmpegCall = spawnArgs.find(
-        (args) => args.includes('-i') && args.includes('/input.mp3'),
+        (args) => args.includes('-i') && args.includes(toFfmpegPath('/input.mp3')),
       );
       expect(ffmpegCall).toBeDefined();
 
@@ -398,7 +398,7 @@ describe('embedReplayGain FFmpeg integration', () => {
       );
 
       const ffmpegCall = spawnArgs.find(
-        (args) => args.includes('-i') && args.includes('/input.flac'),
+        (args) => args.includes('-i') && args.includes(toFfmpegPath('/input.flac')),
       );
       expect(ffmpegCall).toBeDefined();
 
@@ -444,7 +444,7 @@ describe('embedReplayGain FFmpeg integration', () => {
       );
 
       const ffmpegCall = spawnArgs.find(
-        (args) => args.includes('-i') && args.includes('/input.m4a'),
+        (args) => args.includes('-i') && args.includes(toFfmpegPath('/input.m4a')),
       );
       expect(ffmpegCall).toBeDefined();
 
