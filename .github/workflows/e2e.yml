@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        jellyfin: ${{ fromJSON('["12.4","10.11.11"]') }}
+        jellyfin: ${{ fromJSON(github.event_name == 'pull_request' && '["12.4"]' || '["12.4","10.11.11"]') }}
 
     steps:
       - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
