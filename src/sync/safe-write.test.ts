@@ -496,3 +496,39 @@ describe('two tracks that convert to the same file name in one folder', () => {
     expect(files).toEqual(['01 Song 1.mp3']);
   });
 });
+
+describe('the sweep and concurrent writers in one folder', () => {
+  function slowCore(tracks: TrackInfo[]): SyncCore {
+    const nodeFs = createNodeFileSystem();
+    const fs = {
+      ...nodeFs,
+      readdir: async (p: string) => {
+        await new Promise((r) => setTimeout(r, 100));
+        return nodeFs.readdir(p);
+      },
+    };
+    const converter = createMockConverter();
+    converter.convertStreamToMp3WithMeta = async (input, output) => {
+      copyFileSync(input, output); // the temporary file exists from here on
+      await new Promise((r) => setTimeout(r, 200));
+      return { success: true };
+    };
+    const api = createMockApiClient({
+      getTracksForItems: async () => ({ tracks, errors: [] }),
+      getItem: async (id) => ({ id, name: 'Album', type: 'MusicAlbum' }),
+      downloadItemStream: async () => {
+        const { Readable } = await import('node:stream');
+        return Readable.from([MP3_BYTES]);
+      },
+    });
+    return createTestSyncCore(CONFIG, { api, fs, converter });
+  }
+
+  it('a track never has its temporary file removed by the sweep of its own run', async () => {
+    const tracks = [1, 2, 3, 4, 5, 6].map((n) => track(n, 'flac'));
+    const result = await runSync(slowCore(tracks), { convertToMp3: true, embedMetadata: true });
+    expect(result.tracksFailed).toEqual([]);
+    expect(readdirSync(join(dest, 'Artist', 'Album')).length).toBe(6);
+    expect(leftovers(dest)).toEqual([]);
+  });
+});

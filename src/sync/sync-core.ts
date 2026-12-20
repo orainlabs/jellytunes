@@ -1151,7 +1151,7 @@ class SyncCoreImpl {
       syncedByTrackId.set(rec.trackId, rec);
     }
     // Loaded once here; findOwnedAlternateFormats reads it per track.
-    this.sweptDirs = new Set();
+    this.sweptDirs = new Map();
     this.indexOwnedRecords(allSyncedRecords);
 
     await runWithConcurrency(tracks, concurrency, async (track) => {
@@ -2270,9 +2270,16 @@ class SyncCoreImpl {
    * mid-write cannot clean up after itself). Once per folder per run, and only
    * names matching the exact temporary-name pattern.
    */
-  private async sweepPartFiles(dir: string): Promise<void> {
-    if (this.sweptDirs.has(dir)) return;
-    this.sweptDirs.add(dir);
+  private sweepPartFiles(dir: string): Promise<void> {
+    let swept = this.sweptDirs.get(dir);
+    if (!swept) {
+      swept = this.doSweepPartFiles(dir);
+      this.sweptDirs.set(dir, swept);
+    }
+    return swept;
+  }
+
+  private async doSweepPartFiles(dir: string): Promise<void> {
     let names: string[];
     try {
       names = await this.deps.fs.readdir(dir);
@@ -2280,7 +2287,11 @@ class SyncCoreImpl {
       return;
     }
     for (const name of names) {
-      if (isPartFileName(name)) await this.deps.fs.unlink(path.join(dir, name)).catch(() => {});
+      if (!isPartFileName(name)) continue;
+      // Never a name this run is writing (compared without case: some drives
+      // fold it).
+      if (this.activePartPaths.has(path.join(dir, name).toLowerCase())) continue;
+      await this.deps.fs.unlink(path.join(dir, name)).catch(() => {});
     }
   }
 
@@ -2291,6 +2302,7 @@ class SyncCoreImpl {
   ): Promise<void> {
     await this.sweepPartFiles(path.dirname(finalPath));
     const tempPath = partTempPath(finalPath);
+    this.activePartPaths.add(tempPath.toLowerCase());
     try {
       await write(tempPath);
       const written = await this.deps.fs.stat(tempPath);
@@ -2305,6 +2317,8 @@ class SyncCoreImpl {
     } catch (error) {
       await this.deps.fs.unlink(tempPath).catch(() => {});
       throw error;
+    } finally {
+      this.activePartPaths.delete(tempPath.toLowerCase());
     }
   }
 
@@ -3349,7 +3363,8 @@ class SyncCoreImpl {
    * normalised path. Throws when the database cannot be read: callers treat
    * that as "nothing is known to be ours" and delete nothing.
    */
-  private sweptDirs = new Set<string>();
+  private sweptDirs = new Map<string, Promise<void>>();
+  private activePartPaths = new Set<string>();
   private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
   private ownedByTrackId = new Map<string, SyncedTrackRecord>();
   private keptTracks = 0;
