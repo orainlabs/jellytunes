@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage: ./scripts/release.sh <patch|minor|major>
+# Usage: ./scripts/release.sh
 #
-# This script bumps the version, commits, tags, and pushes.
-# GitHub Actions picks up the tag and builds for macOS, Windows, and Linux.
+# Creates and pushes the tag of the version that is already on main. It never
+# commits and never pushes to main: the version bump, CHANGELOG and
+# RELEASE_NOTES.md go in a release PR first (see RELEASE.md).
+#
+# Pushing the tag starts .github/workflows/release.yml, which builds the
+# installers and then waits for the owner's approval before it publishes.
 
-BUMP_TYPE="${1:-}"
-
-if [[ ! "$BUMP_TYPE" =~ ^(patch|minor|major)$ ]]; then
-  echo "Usage: pnpm release <patch|minor|major>"
+if [[ $# -ne 0 ]]; then
+  echo "Usage: pnpm release   (no arguments: the version comes from package.json on main)"
   exit 1
 fi
 
@@ -19,31 +21,52 @@ if [[ -n "$(git status --porcelain)" ]]; then
   exit 1
 fi
 
-# Ensure we're on main
+# Ensure we're on main, equal to origin/main
 BRANCH="$(git branch --show-current)"
 if [[ "$BRANCH" != "main" ]]; then
-  echo "Error: releases must be created from the main branch (currently on '$BRANCH')."
+  echo "Error: releases are tagged from the main branch (currently on '$BRANCH')."
+  exit 1
+fi
+git fetch --quiet origin main
+if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+  echo "Error: local main is not equal to origin/main. Update it first (git pull --ff-only)."
   exit 1
 fi
 
-# Read current version
-OLD_VERSION="$(node -p "require('./package.json').version")"
-echo "Current version: $OLD_VERSION"
+VERSION="$(node -p "require('./package.json').version")"
+TAG="v$VERSION"
+echo "Version on main: $VERSION (tag $TAG)"
 
-# Bump version in package.json only (no git tag yet)
-NEW_VERSION="$(npm version "$BUMP_TYPE" --no-git-tag-version)"
-NEW_VERSION="${NEW_VERSION#v}"
-echo "Bumping to: $NEW_VERSION"
+if git rev-parse --quiet --verify "refs/tags/$TAG" > /dev/null \
+  || [[ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]]; then
+  echo "Error: tag $TAG already exists. Merge a release PR that raises the version first."
+  exit 1
+fi
 
-# Commit and tag
-git add package.json
-JELLYTUNES_RELEASE_COMMIT=1 git commit -m "chore: bump version to $NEW_VERSION"
-git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION"
+if ! grep -q "^## \[\?v\?${VERSION//./\\.}\]\?" CHANGELOG.md; then
+  echo "Error: CHANGELOG.md has no entry for $VERSION."
+  exit 1
+fi
 
-# Push — GitHub Actions release workflow triggers on the tag
-git push origin main
-git push origin "v$NEW_VERSION"
+# RELEASE_NOTES.md is the public release body. If its title names a version, it
+# must be this one.
+NOTES_VERSION="$(sed -n '1s/^## JellyTunes \([0-9][0-9.]*\).*/\1/p' RELEASE_NOTES.md)"
+if [[ -n "$NOTES_VERSION" && "$NOTES_VERSION" != "$VERSION" ]]; then
+  echo "Error: RELEASE_NOTES.md is for $NOTES_VERSION, not $VERSION."
+  exit 1
+fi
+
+# The Checks of this exact commit must be green.
+CONCLUSION="$(gh api "repos/orainlabs/jellytunes/commits/$(git rev-parse HEAD)/check-runs?per_page=100" \
+  --jq '[.check_runs[] | select(.name == "pr-gate" and .app.slug == "github-actions")] | sort_by(.started_at) | last | .conclusion // "none"')"
+if [[ "$CONCLUSION" != "success" ]]; then
+  echo "Error: the pr-gate check is not green on this commit ($CONCLUSION). Wait for it."
+  exit 1
+fi
+
+git tag -a "$TAG" -m "Release $TAG"
+git push origin "$TAG"
 
 echo ""
-echo "Tag v$NEW_VERSION pushed. GitHub Actions will build and publish the release."
+echo "Tag $TAG pushed. GitHub Actions builds the installers, then waits for approval in the 'release' environment."
 echo "https://github.com/orainlabs/jellytunes/actions"

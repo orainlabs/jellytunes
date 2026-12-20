@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  checks:
+  test:
     # Worst-case green run on record (2026-09-11) was 4.0 min; 30 min cuts real
     # hangs without ever trimming a healthy run. See ORAIN-0698.
     timeout-minutes: 30
@@ -107,9 +107,9 @@ jobs:
           echo "No needs-owner label."
 
   # The single required check: green only if every other job succeeded.
-  result:
+  pr-gate:
     if: always()
-    needs: [checks, owner-ok]
+    needs: [test, owner-ok]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

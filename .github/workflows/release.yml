@@ -4,17 +4,66 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Tag to release (e.g. v0.2.17)'
-        required: true
 
+# Pushing a v* tag builds the installers with no secrets, then stops: the two
+# publishing jobs (`publish-release`, `publish-snap`) run in the GitHub
+# environment `release`, which needs the owner's approval and accepts v* tags
+# only. While they wait, the packages can be downloaded from the run and tried.
+# There is no manual trigger: a manual run checks out a branch, not the tag, and
+# could publish main's code under another tag's name. A failed run is retried
+# with "Re-run failed jobs".
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  # Refuses a tag that is not a release of main: the commit must be on main with
+  # green Checks, and the tag must name the version in package.json.
+  verify-tag:
+    timeout-minutes: 180
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+        with:
+          fetch-depth: 0
+
+      - name: Tag commit is on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$(git rev-parse 'HEAD^{commit}')" origin/main; then
+            echo "::error::$GITHUB_REF_NAME does not point at a commit on main."
+            exit 1
+          fi
+
+      - name: Checks are green on the tag commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The commit the tag points at, not the tag object of an annotated tag.
+          sha="$(git rev-parse 'HEAD^{commit}')"
+          conclusion="$(gh api "repos/${REPO}/commits/${sha}/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.name == "pr-gate" and .app.slug == "github-actions")] | sort_by(.started_at) | last | .conclusion // "none"')" \
+            || { echo "::error::Could not read the checks of ${sha}. Re-run this job once Checks is green."; exit 1; }
+          echo "pr-gate on ${sha}: ${conclusion}"
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::pr-gate of Checks is not green on ${sha} (${conclusion}: missing, pending or failed). Re-run this job once Checks is green."
+            exit 1
+          fi
+
+      - name: Tag matches the version in package.json
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json ($expected)."
+            exit 1
+          fi
+
+  build-installers:
+    needs: verify-tag
     # Same matrix as .github/workflows/build-test.yml: builds the Snap via LXD
     # on Ubuntu. Worst-case green Linux leg was 88m 30s (run 34597779199);
     # 180 min cuts real hangs while leaving 2× headroom. See ORAIN-0698.
@@ -37,17 +86,6 @@ jobs:
             arch: x64
 
     runs-on: ${{ matrix.os }}
-
-    env:
-      # Repo secret, generated with:
-      #   snapcraft export-login --channels=beta,candidate,stable -
-      # The credential is channel-scoped and expires (1 year by default), so a
-      # release that suddenly stops publishing is usually this. Registration of
-      # the snap name and this secret are tracked in ORAIN-0581. Left unset, the
-      # "Publish snap to the Snap Store" step below fails the release rather
-      # than skipping silently: a green release that published nothing is worse
-      # than a red one.
-      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
 
     steps:
       - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
@@ -139,23 +177,6 @@ jobs:
         env:
           npm_config_arch: ${{ matrix.arch }}
 
-      # Publishes to `beta`, not `stable`. Strict confinement has a failure mode
-      # no build-time check covers: the snap builds green and still fails at
-      # launch (ORAIN-0580, missing libnss3) or hits AppArmor denials at runtime
-      # (ORAIN-0571, blocked `df` and /proc/mounts). Promotion to `stable` is a
-      # human gate until CI runs a runtime smoke test on the built snap
-      # (ORAIN-0582), after which this can release straight to `stable`:
-      #   snapcraft release jellytunes <rev> stable
-      - name: Publish snap to the Snap Store
-        if: matrix.platform == 'linux'
-        shell: bash
-        run: |
-          if [ -z "$SNAPCRAFT_STORE_CREDENTIALS" ]; then
-            echo "::error::SNAPCRAFT_STORE_CREDENTIALS is not configured, so the snap cannot be published. Set the repo secret with the output of 'snapcraft export-login --channels=beta,candidate,stable -' (the credential is channel-scoped and expires)."
-            exit 1
-          fi
-          snapcraft upload --release=beta release/*.snap
-
       # Handed off to the `publish-release` job below rather than attached to
       # the GitHub Release directly from here. With `fail-fast: false`, a
       # failure on one platform must not let the other three still publish
@@ -172,10 +193,54 @@ jobs:
             release/*.deb
             release/*.snap
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 30
 
+  # Checked BEFORE the approval, so the owner never approves a partial release
+  # and the two publishing jobs cannot disagree. No environment, no secrets.
+  # Defense in depth against a leg that reports success but silently produced
+  # nothing (glob mismatch, electron-builder skipping a target): `needs` alone
+  # only guards against a leg that reports failure.
+  verify-artifacts:
+    needs: build-installers
+    timeout-minutes: 180
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: release
+          pattern: jellytunes-*
+
+      - name: Verify the expected packages are present
+        shell: bash
+        run: |
+          set -euo pipefail
+          problems=()
+          need() { compgen -G "release/$1/$2" > /dev/null || problems+=("$1: $2"); }
+          need jellytunes-mac-arm64 '*.dmg'
+          need jellytunes-mac-x64 '*.dmg'
+          need jellytunes-win-x64 '*.exe'
+          need jellytunes-linux-x64 '*.AppImage'
+          need jellytunes-linux-x64 '*.deb'
+          snaps="$(compgen -G 'release/jellytunes-linux-x64/*.snap' | wc -l | tr -d ' ')"
+          [ "$snaps" = "1" ] || problems+=("jellytunes-linux-x64: expected exactly one .snap, found $snaps")
+          if [ ${#problems[@]} -gt 0 ]; then
+            printf '::error::Missing or unexpected: %s\n' "${problems[@]}"
+            ls -laR release/ || true
+            exit 1
+          fi
+          ls -laR release/
+
+  # Approval point: the `release` environment holds this job until the owner
+  # approves. One review approves this job and `publish-snap` together; both
+  # wait for the same `verify-artifacts`.
   publish-release:
-    needs: build
+    needs: verify-artifacts
+    environment: release
+    permissions:
+      contents: write
     # Operator decision on 2026-09-28 (ORAIN-0698): every job in release.yml
     # uses the same generous budget (180 min). publish-release only uploads
     # artifacts in practice, but the spec keeps the per-workflow value flat so
@@ -193,29 +258,8 @@ jobs:
           pattern: jellytunes-*
           merge-multiple: true
 
-      # Defense in depth against a leg that reports success but silently
-      # produced nothing (glob mismatch, electron-builder skipping a target,
-      # etc.) — `needs: build` alone only guards against a leg that reports
-      # failure.
-      - name: Verify all expected release artifacts are present
-        shell: bash
-        run: |
-          missing=()
-          for ext in dmg exe AppImage deb; do
-            if ! compgen -G "release/*.${ext}" > /dev/null; then
-              missing+=("*.${ext}")
-            fi
-          done
-          if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::Missing expected release artifact(s): ${missing[*]}. Refusing to publish a partial release."
-            ls -la release/ || true
-            exit 1
-          fi
-          echo "All expected artifacts present:"
-          ls -la release/
-
       # The .snap is intentionally not attached here. Snaps are distributed
-      # through the Snap Store (published above), not as a standalone
+      # through the Snap Store (published by `publish-snap`), not as a standalone
       # download — a .snap grabbed from a GitHub Release has no store
       # assertion, so `snap install` refuses it unless you pass --dangerous,
       # which also weakens confinement. See RELEASE_NOTES.md for the
@@ -223,7 +267,7 @@ jobs:
       - name: Upload artifacts to release
         uses: softprops/action-gh-release@3efcac8951299998593f871640ea8059d6818655
         with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          tag_name: ${{ github.ref_name }}
           body_path: RELEASE_NOTES.md
           files: |
             release/*.dmg
@@ -232,3 +276,50 @@ jobs:
             release/*.deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Publishes to `beta`, not `stable`. Strict confinement has a failure mode no
+  # build-time check covers: the snap builds green and still fails at launch
+  # (ORAIN-0580, missing libnss3) or hits AppArmor denials at runtime
+  # (ORAIN-0571, blocked `df` and /proc/mounts). Promotion to `stable` stays a
+  # human gate until CI runs a runtime smoke test on the built snap:
+  #   snapcraft release jellytunes <rev> stable
+  #
+  # The store credential is an ENVIRONMENT secret of `release` (generated with
+  # `snapcraft export-login --channels=beta,candidate,stable -`; channel-scoped,
+  # it expires, so a release that suddenly stops publishing is usually this).
+  # No other job can read it. Left unset, the step fails the release rather than
+  # skipping: a green release that published nothing is worse than a red one.
+  publish-snap:
+    needs: verify-artifacts
+    environment: release
+    timeout-minutes: 180
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download the snap
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: release
+          pattern: jellytunes-linux-*
+          merge-multiple: true
+
+      - name: Install snapcraft
+        # Same channel as the build (see build-installers): the last known good one.
+        run: sudo snap install snapcraft --classic --channel=8.x/stable
+
+      - name: Publish snap to the Snap Store (beta)
+        shell: bash
+        # The credential is in this step only, so installing snapcraft above never sees it.
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        run: |
+          if [ -z "$SNAPCRAFT_STORE_CREDENTIALS" ]; then
+            echo "::error::SNAPCRAFT_STORE_CREDENTIALS is not set in the release environment, so the snap cannot be published. Set the environment secret with the output of 'snapcraft export-login --channels=beta,candidate,stable -'."
+            exit 1
+          fi
+          if ! compgen -G "release/*.snap" > /dev/null; then
+            echo "::error::No .snap in the build artifacts."
+            exit 1
+          fi
+          snapcraft upload --release=beta release/*.snap
