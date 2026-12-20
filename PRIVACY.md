@@ -6,7 +6,7 @@ JellyTunes is developed by Orain Labs. We believe in transparency and minimal da
 
 JellyTunes looks for a new version when it starts, about once a day while it keeps running, and when you ask for it in the About screen. Release builds only; development builds never ask.
 
-The request goes to our endpoint (`api.orainlabs.dev`). That endpoint asks GitHub for the latest release of `orainlabs/jellytunes` and passes the answer back. The request carries the app version, the platform (`mac`, `windows`, `linux` or `linux-snap`), the CPU architecture and whether you turned statistics off.
+The request goes to our endpoint (`api.orainlabs.dev`). That endpoint asks GitHub for the latest release of `orainlabs/jellytunes` and passes the answer back. GitHub receives the app version, platform and CPU architecture from our endpoint, not from your computer. The request carries the app version, the platform (`mac`, `windows`, `linux` or `linux-snap`), the CPU architecture and whether you turned statistics off.
 
 ## What We Count
 
