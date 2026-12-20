@@ -2370,7 +2370,10 @@ class SyncCoreImpl {
   ): Promise<{ removed: number; errors: string[]; removedTrackIds: string[] }> {
     if (itemIds.length === 0) return { removed: 0, errors: [], removedTrackIds: [] };
 
-    const { tracks: rawTracks } = await this.deps.api.getTracksForItems(itemIds, itemTypes);
+    const { tracks: rawTracks, errors: fetchErrors } = await this.deps.api.getTracksForItems(
+      itemIds,
+      itemTypes,
+    );
     const tracks = deduplicateTracks(rawTracks);
 
     // Auto-detect serverRootPath if not set
@@ -2379,7 +2382,9 @@ class SyncCoreImpl {
       if (detected) this.serverRootPath = detected;
     }
 
-    const errors: string[] = [];
+    // Items the server could not list are reported, so the caller keeps their
+    // records and they can be removed later.
+    const errors: string[] = fetchErrors.map((e) => `Could not list the tracks of an item: ${e}`);
     let removed = 0;
     // Tracks whose file is gone (removed now, or already missing): their
     // records can be dropped. Kept or failed files keep their record.
@@ -2403,7 +2408,7 @@ class SyncCoreImpl {
       }
     }
 
-    if (tracks.length === 0) return { removed: 0, errors: [], removedTrackIds: [] };
+    if (tracks.length === 0) return { removed: 0, errors, removedTrackIds: [] };
 
     // Only files that a sync recorded for this exact track are removed. If the
     // records or a playlist on the device cannot be read, nothing is removed.

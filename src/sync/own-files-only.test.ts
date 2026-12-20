@@ -308,6 +308,33 @@ describe('removeItems: only what a sync recorded', () => {
     expect(result.removedTrackIds).toEqual(['t2']);
   });
 
+  it('reports the error and removes nothing when the server cannot be reached', async () => {
+    await setupSync(makeCore(tracks));
+    const before = snapshot(dest);
+    const offline = makeCore(tracks, {
+      getTracksForItems: async () => ({ tracks: [], errors: ['connect ECONNREFUSED'] }),
+    });
+
+    const result = await offline.removeItems(ITEMS.ids, ITEMS.types, dest);
+
+    expect(result.errors).toHaveLength(1);
+    expect(result.removedTrackIds).toEqual([]);
+    expectUserFilesUnchanged(before, ['Artist/Album/01 Song 1.flac']);
+  });
+
+  it('removes what it can list and reports the item it could not', async () => {
+    await setupSync(makeCore(tracks));
+    const partial = makeCore(tracks, {
+      getTracksForItems: async () => ({ tracks: [tracks[0]], errors: ['item b failed'] }),
+    });
+
+    const result = await partial.removeItems(ITEMS.ids, ITEMS.types, dest);
+
+    expect(result.removedTrackIds).toEqual(['t1']);
+    expect(result.errors).toHaveLength(1);
+    expect(existsSync(join(dest, 'Artist/Album/02 Song 2.flac'))).toBe(true);
+  });
+
   it('reports no removed track ids for files it kept', async () => {
     put('Artist/Album/01 Song 1.flac', 'hand-copied');
     const result = await makeCore(tracks).removeItems(ITEMS.ids, ITEMS.types, dest);
