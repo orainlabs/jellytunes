@@ -165,6 +165,26 @@ describe('AboutModal', () => {
     expect(await screen.findByText('✓ Up to date')).toBeInTheDocument();
   });
 
+  it('says the check failed instead of "Up to date", and keeps the button to try again', async () => {
+    window.api.checkForUpdates = vi.fn().mockResolvedValue({
+      updateAvailable: false,
+      latestVersion: '',
+      releaseUrl: '',
+      managedBySnap: false,
+      failed: true,
+    });
+    render(<AboutModal onClose={vi.fn()} />);
+    const button = await screen.findByText('Check Updates');
+    await act(async () => {
+      button.click();
+    });
+    expect(
+      await screen.findByText('Could not check for updates. Try again later.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('✓ Up to date')).not.toBeInTheDocument();
+    expect(screen.getByText('Check Updates')).toBeInTheDocument();
+  });
+
   it('does not crash when checkForUpdates rejects', async () => {
     window.api.checkForUpdates = vi.fn().mockRejectedValue(new Error('network down'));
     render(<AboutModal onClose={vi.fn()} />);

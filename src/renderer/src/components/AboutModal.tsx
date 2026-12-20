@@ -19,6 +19,7 @@ export function AboutModal({ onClose }: AboutModalProps): JSX.Element {
   } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [upToDate, setUpToDate] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
   const [analyticsEnabled, setAnalyticsEnabled] = useState(true);
   const [isSnap, setIsSnap] = useState(false);
   // ORAIN-0578 T2: full report (interfaces + commands) for the section
@@ -86,9 +87,12 @@ export function AboutModal({ onClose }: AboutModalProps): JSX.Element {
     setCheckingUpdate(true);
     setUpdateInfo(null);
     setUpToDate(false);
+    setCheckFailed(false);
     try {
       const result = await window.api.checkForUpdates(true);
-      if (result?.updateAvailable) {
+      if (result?.failed) {
+        setCheckFailed(true);
+      } else if (result?.updateAvailable) {
         setUpdateInfo({ latestVersion: result.latestVersion, releaseUrl: result.releaseUrl });
       } else if (result) {
         setUpToDate(true);
@@ -189,6 +193,15 @@ export function AboutModal({ onClose }: AboutModalProps): JSX.Element {
             </button>
           )}
         </div>
+        {checkFailed && (
+          <p
+            role="status"
+            data-testid="update-check-failed"
+            className="text-body-sm text-on_surface_variant -mt-2 mb-4"
+          >
+            Could not check for updates. Try again later.
+          </p>
+        )}
 
         {/* ── Group 2: Accessory / external links ── */}
         <nav

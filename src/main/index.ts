@@ -13,7 +13,7 @@ import { createNodeFileSystem } from '../sync/sync-files';
 // device/deviceId) so call sites in `main/index.ts` don't repeat themselves.
 import { createMainApiClient } from './api-client';
 import { detectSnapEnv, type SnapEnv } from './snap-env';
-import { buildUpdateCheckResult, type UpdateCheckResult } from './update-checker';
+import { createUpdateChecker, type UpdateCheckResult } from './update-checker';
 import { createSecureStorageProvider, type StorageProvider } from './secure-storage';
 import {
   saveSession as saveSessionHandler,
@@ -1645,8 +1645,7 @@ ipcMain.handle(
 // ORAIN-0573: under snap, we still ping the worker (for anonymous stats)
 // but force `updateAvailable` to false so the renderer hides the banner.
 const UPDATE_CHECKER_URL = 'https://api.orainlabs.dev/jellytunes/updates/latest';
-let lastUpdateCheck = 0;
-let cachedUpdateInfo: UpdateCheckResult | null = null;
+let updateChecker: ((force?: boolean) => Promise<UpdateCheckResult>) | null = null;
 
 async function performUpdateCheck(force = false): Promise<UpdateCheckResult> {
   // Skip update checks in development builds (VITE_DEV_BUILD or unpackaged) to avoid contaminating stats
@@ -1660,32 +1659,22 @@ async function performUpdateCheck(force = false): Promise<UpdateCheckResult> {
       managedBySnap: IS_SNAP,
     };
   }
-  const now = Date.now();
-  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-  if (!force && cachedUpdateInfo && now - lastUpdateCheck < ONE_DAY_MS) return cachedUpdateInfo;
-  try {
+  if (!updateChecker) {
     const { net } = await import('electron');
-    const { analyticsEnabled } = getPreferences();
-    const request = net.fetch(UPDATE_CHECKER_URL, {
-      headers: {
+    updateChecker = createUpdateChecker({
+      fetch: net.fetch as unknown as typeof fetch,
+      url: UPDATE_CHECKER_URL,
+      headers: () => ({
         'User-Agent': `JellyTunes/${app.getVersion()} (${process.platform}; ${process.arch})${IS_SNAP ? ' (snap)' : ''}`,
         'Accept': 'application/vnd.github+json',
-        ...(analyticsEnabled ? {} : { 'X-JT-Analytics-Opt-Out': '1' }),
-      },
+        ...(getPreferences().analyticsEnabled ? {} : { 'X-JT-Analytics-Opt-Out': '1' }),
+      }),
+      currentVersion: () => app.getVersion(),
+      isSnap: IS_SNAP,
+      log: (message) => log.warn(message),
     });
-    const data = (await (await request).json()) as { tag_name?: string; html_url?: string };
-    const latestVersion = (data.tag_name ?? '').replace(/^v/, '');
-    const currentVersion = app.getVersion();
-    const result = buildUpdateCheckResult(
-      { latestVersion, releaseUrl: data.html_url ?? '', currentVersion },
-      IS_SNAP,
-    );
-    cachedUpdateInfo = result;
-    lastUpdateCheck = now;
-    return result;
-  } catch {
-    return { updateAvailable: false, latestVersion: '', releaseUrl: '', managedBySnap: IS_SNAP };
   }
+  return updateChecker(force);
 }
 
 // Preferences IPC handlers
