@@ -84,7 +84,8 @@ jobs:
   # state. Fails closed: any API error is a failure.
   owner-ok:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Every job uses the 30-minute floor enforced by workflow-timeouts.test.ts.
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
@@ -110,6 +111,7 @@ jobs:
     if: always()
     needs: [checks, owner-ok]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Require all jobs to succeed
         env:
