@@ -55,3 +55,5 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: workers
+          # Same version as workers/package.json, so the tool that deploys is the one tested.
+          wranglerVersion: '4.176.0'
