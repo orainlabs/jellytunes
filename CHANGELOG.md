@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Electron 44.13.3.** Updates the bundled Electron to the latest 44.x, which includes the Electron and Chromium security fixes released since 44.3.
+- **The sync summary tells apart a sync that finished with errors from one that failed** ([#27](https://github.com/orainlabs/jellytunes/issues/27)). A sync that copied most of a library and failed on a few tracks used to end with "Sync failed". It now says "Sync completed with errors", shows how many tracks were copied, already up to date and failed, and lists the errors. The library view and the device's synced list are refreshed after such a sync instead of being left as they were.
+- **Per-track errors say what to do.** A `404` from Jellyfin now reads `Download failed: 404 Not Found` once, with a hint to rescan the library in Jellyfin. An empty file reports that the server returned an empty file and the file may have been removed from the library. FFmpeg errors keep the useful part of their message (for example `Error opening output ...: No such file or directory`) with absolute paths replaced by `<path>`, instead of collapsing to a bare `<path>`.
+- **`main.log` and Report a Bug carry more context for support.** `[sync-start]` now lists the kinds of items picked (for example `itemTypes=albumArtist:2489 album:1`) and the detected server root. A new `[server-info]` line, written once after the library loads and again after each refresh, records the Jellyfin version and the artist, album artist, album and track totals the server reports. Report a Bug includes the last `[server-info]` line, or `server-info: unknown` when it is no longer in the log. It contains only counts and a version, no names or paths.
+
+### Fixed
+
+- **Windows: conversions failed on tracks whose destination path reached 260 characters** ([#27](https://github.com/orainlabs/jellytunes/issues/27)). FFmpeg could not open the temporary input and exited with code 1. On Windows, and on NTFS, FAT32 and exFAT destinations, a file name that would push the path past the limit is now shortened: the track number and title at the end are kept, an 8-character album prefix is added, and the title is cut only as a last resort. Names stay unique among their siblings.
+- **Playlist (`.m3u8`) entries now point at the file that was actually written**, including converted extensions and sanitised or shortened names. The playlist and the sync used to build the path separately.
+
 ## [0.7.2] — 2026-10-01
 
 ### Added
