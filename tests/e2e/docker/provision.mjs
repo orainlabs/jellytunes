@@ -113,6 +113,11 @@ async function waitForScan(token, userId) {
       registered = true;
       break;
     }
+    // Jellyfin 12.4 runs its own scan at startup. When the library is added
+    // while that scan is still running, the refresh asked for by addLibrary is
+    // dropped and nothing ever scans /media/music (seen on the CI runner:
+    // files visible in the container, 0 tracks for three minutes). Ask again.
+    if (i % 10 === 5) await req('/Library/Refresh', { method: 'POST', token });
     await sleep(1000);
   }
   if (!registered) {
