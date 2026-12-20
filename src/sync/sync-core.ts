@@ -298,10 +298,11 @@ export function buildTrackBasename(
  *      filename contains ` - NN ` anywhere — that pattern matches the
  *      Jellyfin library filename shape (`Album - NN Title.flac`). The
  *      NN is what the player sorts by, so it must survive.
- *   3. Truncate from the START of the stem in 8-char steps, snapping to
- *      multiples of 8 so successive shrinks of sibling tracks look
- *      consistent (e.g. `01 Motor Spirit.mp3` and `02 Flamethrower.mp3`
- *      share the same stem prefix).
+ *   3. Otherwise cut the stem to what fits, KEEPING ITS START (a leading
+ *      track number must survive), and end the cut name with a short tag
+ *      (`~` + 4 hex) derived from the full original name, so titles that
+ *      begin the same way still get different names. Never lengthen a
+ *      stem that already fits.
  *
  * If the directory alone already exceeds the budget, returns the basename
  * unchanged — the caller surfaces a `path > MAX_PATH` error rather than
@@ -325,38 +326,59 @@ export function shrinkBasenameToMaxPath(basename: string, dirWithSep: string): s
   if (available <= 1) return basename; // dir is already too long; bail.
 
   if (trackNumTail && trackNumTail.length <= available) {
-    // The track-number tail fits — keep it verbatim, and prepend as much
-    // of the album prefix as the budget has room for. The album prefix is
-    // a multiple of 8 chars so we snap successive shrinks.
-    const prefixBudget = available - trackNumTail.length;
-    const prefixSnapped = Math.max(
-      0,
-      prefixBudget - (prefixBudget % 8 === 0 ? 0 : prefixBudget % 8),
-    );
-    const albumPrefix = stem.slice(0, prefixSnapped).trimEnd();
-    const candidate =
-      albumPrefix.length > 0 ? `${albumPrefix} ${trackNumTail}${ext}` : `${trackNumTail}${ext}`;
-    if (dirWithSep.length + candidate.length <= WINDOWS_MAX_PATH) {
-      return candidate;
+    // The track-number tail fits — keep it verbatim, and put as much of the
+    // album prefix before it as the budget has room for, ended by the tag
+    // of the full name so two albums in one folder cannot collide.
+    const prefixBudget = available - trackNumTail.length - 1;
+    if (prefixBudget >= NAME_TAG_LENGTH) {
+      return `${cutWithTag(stem, basename, prefixBudget)} ${trackNumTail}${ext}`;
     }
+    // No room for a prefix and its tag. When a prefix was dropped, two albums
+    // can share this tail, so the tail itself carries the tag.
+    if (stem === trackNumTail) return `${trackNumTail}${ext}`;
+    return `${cutWithTag(trackNumTail, basename, available)}${ext}`;
   }
 
-  // Fallback shrink when the track-number tail didn't match the regex or
-  // overflowed. Keep the trailing stem in 8-char steps down to a 16-char
-  // floor — enough room for a meaningful filename, short enough to fit
-  // even on a deep tree.
-  const stemFloor = 16;
-  const stemAvailable = available;
-  const stemLength = Math.max(stemFloor, Math.min(stemAvailable, stem.length));
-  const stemSnapped = stemLength - (stemLength % 8 === 0 ? 0 : stemLength % 8);
-  const truncated = `${stem.slice(stem.length - stemSnapped)}${ext}`;
+  // Fallback shrink: the name is cut to what fits and the START is kept, so a
+  // leading track number survives. Never cut below the room that is free, and
+  // never lengthen a stem that already fits. Cutting loses information, so
+  // the cut name ends with a short tag derived from the full original name:
+  // two titles that begin the same way stay two different files.
+  const source = trackNumTail || stem;
+  if (source.length <= available) return `${source}${ext}`;
+  return `${cutWithTag(source, basename, available)}${ext}`;
+}
 
-  if (dirWithSep.length + truncated.length > WINDOWS_MAX_PATH) {
-    const overrun = dirWithSep.length + truncated.length - WINDOWS_MAX_PATH;
-    return `${truncated.slice(0, Math.max(1, truncated.length - overrun - ext.length))}${ext}`;
+const NAME_TAG_LENGTH = 5;
+
+/** Short deterministic tag (`~` + 4 hex) from the full original name. */
+function nameTag(original: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < original.length; i++) {
+    h ^= original.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
   }
+  return `~${h.toString(16).padStart(8, '0').slice(0, 4)}`;
+}
 
-  return truncated;
+/**
+ * Cut `text` to `room` characters from the start and end it with the tag of
+ * `original`. When even the tag does not fit, as much of the tag as fits.
+ */
+function cutWithTag(text: string, original: string, room: number): string {
+  const tag = nameTag(original);
+  if (room <= NAME_TAG_LENGTH) {
+    // Hardly any room: the leading track number matters more than the tag.
+    const lead = text.match(/^\d{1,3}/)?.[0] ?? '';
+    if (lead && room <= lead.length) return lead.slice(0, Math.max(1, room));
+    return `${lead}${tag.slice(0, Math.max(1, room - lead.length))}`;
+  }
+  const lead = text.match(/^\d{1,3}/)?.[0] ?? '';
+  if (room - NAME_TAG_LENGTH < lead.length) {
+    // Never cut into the track number: keep it whole and shorten the tag.
+    return `${lead}${tag.slice(0, room - lead.length)}`;
+  }
+  return `${text.slice(0, room - NAME_TAG_LENGTH).trimEnd()}${tag}`;
 }
 
 export interface ResolveTrackDestinationPathInput {
@@ -967,6 +989,7 @@ class SyncCoreImpl {
         tracksConverted: copyResult.statsConverted ?? 0,
         tracksSkipped: stats.itemsSkipped,
         tracksKeptExisting: this.keptTracks,
+        tracksShortened: this.shortenedTracks.size,
         playlistsKeptExisting: this.keptPlaylists,
         tracksRetagged: copyResult.statsRetagged,
         tracksMoved: copyResult.statsMoved,
@@ -1345,7 +1368,7 @@ class SyncCoreImpl {
     // ORAIN-0501: route the file write + the m3u8 entry through one
     // function so MAX_PATH truncation and per-component sanitization
     // cannot drift between them (AC2 / AC6).
-    const { outputFilename, outputPath } = resolveTrackDestinationPath({
+    const { outputFilename, outputPath, shortened } = resolveTrackDestinationPath({
       track,
       outputDir,
       serverRootPath: this.serverRootPath ?? '',
@@ -1353,6 +1376,10 @@ class SyncCoreImpl {
       platform: this.platform,
       filesystemType: options.filesystemType ?? 'unknown',
     });
+    if (shortened) {
+      this.shortenedTracks.add(track.id);
+      this.log.warn(`File name shortened to fit the path limit: ${track.id} -> ${outputFilename}`);
+    }
     const trackMeta = this.buildMetadata(track);
     const currentHash = computeMetadataHash(trackMeta);
     const encodedBitrate = willConvert ? (options.bitrate ?? '192k') : null;
@@ -3462,6 +3489,8 @@ class SyncCoreImpl {
   private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
   private ownedByTrackId = new Map<string, SyncedTrackRecord>();
   private keptTracks = 0;
+  /** Tracks whose file name was shortened to fit the path limit this run. */
+  private shortenedTracks = new Set<string>();
   private keptPlaylists = 0;
   /** Per folder: sizes of the cover.jpg that earlier syncs wrote there. */
   private coverSizesByDir = new Map<string, Set<number>>();
@@ -3479,6 +3508,7 @@ class SyncCoreImpl {
     this.coverOfThisRun = new Map();
     this.pendingSizes = new Map();
     this.keptTracks = 0;
+    this.shortenedTracks = new Set();
     this.keptPlaylists = 0;
     for (const rec of records) {
       if (rec.coverWrittenSize == null) continue;

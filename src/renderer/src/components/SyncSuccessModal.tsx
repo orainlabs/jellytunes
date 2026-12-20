@@ -10,6 +10,7 @@ interface SyncSuccessModalProps {
   tracksCopied: number;
   tracksSkipped: number;
   keptExisting?: number;
+  shortenedNames?: number;
   tracksRetagged: number;
   lyricsAdded?: number;
   removed: number;
@@ -37,6 +38,7 @@ export function SyncSuccessModal({
   tracksCopied,
   tracksSkipped,
   keptExisting = 0,
+  shortenedNames = 0,
   tracksRetagged,
   lyricsAdded,
   removed,
@@ -157,6 +159,16 @@ export function SyncSuccessModal({
                 <span className="text-on_surface">
                   {keptExisting} {keptExisting === 1 ? 'file' : 'files'} already on the device that
                   JellyTunes did not create
+                </span>
+              </p>
+            )}
+            {shortenedNames > 0 && (
+              <p>
+                Shortened:{' '}
+                <span className="text-on_surface">
+                  {shortenedNames} file {shortenedNames === 1 ? 'name was' : 'names were'} shortened
+                  because the destination folder path is very long. Choose a shorter folder to keep
+                  the full names.
                 </span>
               </p>
             )}

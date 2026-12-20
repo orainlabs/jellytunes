@@ -718,6 +718,7 @@ function AppConnected({
           tracksCopied={sync.syncSuccessData.tracksCopied}
           tracksSkipped={sync.syncSuccessData.tracksSkipped}
           keptExisting={sync.syncSuccessData.keptExisting}
+          shortenedNames={sync.syncSuccessData.shortenedNames}
           tracksRetagged={sync.syncSuccessData.tracksRetagged}
           lyricsAdded={sync.syncSuccessData.lyricsAdded}
           removed={sync.syncSuccessData.removed}

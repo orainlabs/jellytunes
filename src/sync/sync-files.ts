@@ -51,6 +51,24 @@ const FFMPEG_PROTOCOLS =
   /^(pipe:|concat:|http:|https:|rtmp:|ftp:|data:|cache:|async:|crypto:|subfile:|fd:|md5:|tee:|file:)/i;
 
 /**
+ * Windows limits a plain path to 259 characters. FFmpeg and ffprobe fail on
+ * longer ones ("No such file or directory"), and the sync writes to a hidden
+ * temporary name that can be longer than the final name. The `\\?\` form
+ * lifts the limit. Every path handed to FFmpeg or ffprobe goes through this;
+ * it changes nothing off Windows. `assertFilesystemPath` keeps checking the
+ * original path.
+ */
+export function toFfmpegPath(p: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? path.win32.toNamespacedPath(p) : p;
+}
+
+/** Remove the `\\?\` prefix so users and logs never see it. */
+export function stripNamespacePrefix(text: string): string {
+  // `\\?\UNC\nas\share` is `\\nas\share`: keep the leading `\\` of a network share.
+  return text.replace(/\\\\[?.]\\UNC\\/g, '\\\\').replace(/\\\\[?.]\\/g, '');
+}
+
+/**
  * Assert that a path is a safe filesystem path (no FFmpeg protocols, no traversal).
  * Throws if the path could be interpreted as a FFmpeg special protocol, is relative,
  * or contains path traversal segments.
@@ -542,7 +560,7 @@ export function ffmpegErrorMessage(code: number, stderr: string): string {
   if (!rawTail) {
     return `FFmpeg exited with code ${code}`;
   }
-  let scrubbed = rawTail;
+  let scrubbed = stripNamespacePrefix(rawTail);
   // Drive-letter or UNC path: matches anywhere in the string because
   // the `C:` / `\\` prefix is itself a path signal that cannot occur in
   // the middle of a token like `[out#0/mp3`. `C:` (Windows) and `\\`
@@ -596,7 +614,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
       return new Promise((resolve) => {
         const args = [
           '-i',
-          input,
+          toFfmpegPath(input),
           '-vn', // skip video/cover-art streams
           '-ab',
           bitrate,
@@ -605,7 +623,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           '-ac',
           '2',
           '-y', // overwrite output
-          output,
+          toFfmpegPath(output),
         ];
 
         // stdio: ['ignore', 'ignore', 'pipe'] — capture stderr so the popup can
@@ -622,14 +640,14 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         process.on('error', (err: Error) => {
           resolve({
             success: false,
-            error: `FFmpeg error: ${err.message}`,
+            error: `FFmpeg error: ${stripNamespacePrefix(err.message)}`,
           });
         });
 
         process.on('close', (code: number) => {
           if (code !== 0) {
             logger?.error(
-              `[sync-files] convertToMp3 FFmpeg failed for ${output}: code=${code}\nargs: ${args.join(' ')}\nstderr: ${stderr}`,
+              `[sync-files] convertToMp3 FFmpeg failed for ${output}: code=${code}\nargs: ${stripNamespacePrefix(args.join(' '))}\nstderr: ${stderr}`,
             );
           }
           resolve({
@@ -654,7 +672,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         // `c` or `data` and the spawn would fail with ENOENT or hang.
         const args = [
           '-i',
-          `file:${inputPath}`,
+          `file:${toFfmpegPath(inputPath)}`,
           '-vn',
           '-ab',
           bitrate,
@@ -663,7 +681,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           '-ac',
           '2',
           '-y',
-          output,
+          toFfmpegPath(output),
         ];
 
         const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -674,13 +692,13 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         });
 
         proc.on('error', (err: Error) => {
-          resolve({ success: false, error: `FFmpeg error: ${err.message}` });
+          resolve({ success: false, error: `FFmpeg error: ${stripNamespacePrefix(err.message)}` });
         });
 
         proc.on('close', (code: number) => {
           if (code !== 0) {
             logger?.error(
-              `[sync-files] convertStreamToMp3 FFmpeg failed for ${output}: code=${code}\nargs: ${args.join(' ')}\nstderr: ${stderr}`,
+              `[sync-files] convertStreamToMp3 FFmpeg failed for ${output}: code=${code}\nargs: ${stripNamespacePrefix(args.join(' '))}\nstderr: ${stderr}`,
             );
           }
           resolve({
@@ -708,12 +726,15 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         // to treat the argument as a file URI; without it a path containing
         // `:` (e.g. Windows drive letters) would be parsed as an FFmpeg
         // protocol — ORAIN-0732.
-        args.push('-i', `file:${inputPath}`);
+        args.push('-i', `file:${toFfmpegPath(inputPath)}`);
 
         // Input 1: cover art image (only when embedding)
         if (embedCover) {
           coverTempPath = `${os.tmpdir()}/jt-cover-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
           fs.writeFileSync(coverTempPath, embedCover);
+          // Not prefixed: a `?` in the path makes FFmpeg trust the `.jpg` extension
+          // instead of the content, which breaks a PNG cover. The file is in the
+          // system temp folder, so it never needs the long-path form.
           args.push('-i', coverTempPath);
         }
 
@@ -760,7 +781,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         if (metadata.comment)
           args.push('-metadata', `comment=${sanitizeMetadataField(metadata.comment)}`);
 
-        args.push('-y', output);
+        args.push('-y', toFfmpegPath(output));
 
         // stdio: ['ignore', 'pipe', 'pipe'] — stdin is no longer piped (we
         // pass the file by path). stderr/stdout remain pipe-able for the
@@ -779,7 +800,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
             } catch {
               /* ignore */
             }
-          resolve({ success: false, error: `FFmpeg error: ${err.message}` });
+          resolve({ success: false, error: `FFmpeg error: ${stripNamespacePrefix(err.message)}` });
         });
 
         proc.on('close', (code: number) => {
@@ -791,7 +812,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
             }
           if (code !== 0) {
             logger?.error(
-              `[sync-files] FFmpeg failed for ${output}: code=${code}\nargs: ${args.join(' ')}\nstderr: ${stderr}`,
+              `[sync-files] FFmpeg failed for ${output}: code=${code}\nargs: ${stripNamespacePrefix(args.join(' '))}\nstderr: ${stderr}`,
             );
           }
           resolve({
@@ -822,7 +843,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           : outputPath;
 
         // Build complete args array BEFORE spawning — all inputs and flags before output
-        const args: string[] = ['-i', inputPath];
+        const args: string[] = ['-i', toFfmpegPath(inputPath)];
 
         // Handle cover art via temp file — insert immediately after first -i
         let coverTempPath: string | undefined;
@@ -831,6 +852,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           fs.writeFileSync(coverTempPath, embedCover);
           args.push(
             '-i',
+            // Not prefixed, see convertStreamToMp3WithMeta: a `?` breaks PNG covers.
             coverTempPath,
             '-map',
             '0:a',
@@ -877,7 +899,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         if (metadata.comment)
           args.push('-metadata', `comment=${sanitizeMetadataField(metadata.comment)}`);
 
-        args.push(tempOutputPath);
+        args.push(toFfmpegPath(tempOutputPath));
 
         const proc = spawn(ffmpegPath, args, { stdio: ['pipe', 'ignore', 'pipe'] });
 
@@ -893,7 +915,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
             } catch {
               /* ignore */
             }
-          resolve({ success: false, error: `FFmpeg error: ${err.message}` });
+          resolve({ success: false, error: `FFmpeg error: ${stripNamespacePrefix(err.message)}` });
         });
 
         proc.on('close', (code: number) => {
@@ -928,7 +950,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
                 /* ignore */
               }
             logger?.error(
-              `[sync-files] tagFile FFmpeg failed for ${outputPath}: code=${code}\nargs: ${args.join(' ')}\nstderr: ${stderr}`,
+              `[sync-files] tagFile FFmpeg failed for ${outputPath}: code=${code}\nargs: ${stripNamespacePrefix(args.join(' '))}\nstderr: ${stderr}`,
             );
           }
           resolve({
@@ -953,7 +975,14 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
       const { spawn } = require('child_process');
 
       return new Promise((resolve) => {
-        const args = ['-v', 'quiet', '-print_format', 'json', '-show_format', filePath];
+        const args = [
+          '-v',
+          'quiet',
+          '-print_format',
+          'json',
+          '-show_format',
+          toFfmpegPath(filePath),
+        ];
 
         const proc = spawn(ffprobePath, args, { stdio: ['ignore', 'pipe', 'ignore'] });
 
@@ -1000,7 +1029,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           ? `${os.tmpdir()}/jt-lyrics-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`
           : outputPath;
 
-        const args: string[] = ['-i', inputPath];
+        const args: string[] = ['-i', toFfmpegPath(inputPath)];
 
         // Format-specific metadata tag for lyrics:
         // - MP3: Use USLT (unsynchronized lyrics) via -metadata lyrics=... (FFmpeg cannot write SYLT)
@@ -1022,7 +1051,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           args.push('-metadata', `lyrics=${safeLyrics}`);
         }
 
-        args.push('-c', 'copy', '-y', tempOutputPath);
+        args.push('-c', 'copy', '-y', toFfmpegPath(tempOutputPath));
 
         let stderrOutput = '';
         const proc = spawn(ffmpegPath, args, { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -1040,7 +1069,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
               // Log but don't fail - primary operation already failed
               safeLog.warn(`[embedLyrics] Failed to clean up temp file: ${cleanupError}`);
             }
-          resolve({ success: false, error: `FFmpeg error: ${err.message}` });
+          resolve({ success: false, error: `FFmpeg error: ${stripNamespacePrefix(err.message)}` });
         });
 
         proc.on('close', (code: number) => {
@@ -1096,12 +1125,12 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
       return new Promise((resolve) => {
         const args = [
           '-i',
-          inputPath,
+          toFfmpegPath(inputPath),
           '-vn', // skip video/cover streams
           '-c',
           'copy', // passthrough audio encoding
           '-y', // overwrite output
-          tempOutputPath,
+          toFfmpegPath(tempOutputPath),
         ];
 
         const process = spawn(ffmpegPath, args, { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -1121,7 +1150,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           }
           resolve({
             success: false,
-            error: `FFmpeg strip error: ${err.message}`,
+            error: `FFmpeg strip error: ${stripNamespacePrefix(err.message)}`,
           });
         });
 
@@ -1152,7 +1181,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           }
           if (code !== 0) {
             logger?.error(
-              `[sync-files] stripCoverArt FFmpeg failed for ${outputPath}: code=${code}\nargs: ${args.join(' ')}\nstderr: ${stderr}`,
+              `[sync-files] stripCoverArt FFmpeg failed for ${outputPath}: code=${code}\nargs: ${stripNamespacePrefix(args.join(' '))}\nstderr: ${stderr}`,
             );
           }
           resolve({
@@ -1180,7 +1209,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
           ? `${os.tmpdir()}/jt-replaygain-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`
           : outputPath;
 
-        const args: string[] = ['-i', inputPath];
+        const args: string[] = ['-i', toFfmpegPath(inputPath)];
 
         // ReplayGain tags are written as metadata for all formats
         // MP3: ID3v2 REPLAYGAIN_TRACK_GAIN / REPLAYGAIN_TRACK_PEAK
@@ -1189,7 +1218,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
         args.push('-metadata', `REPLAYGAIN_TRACK_GAIN=${replayGain.trackGain}`);
         args.push('-metadata', `REPLAYGAIN_TRACK_PEAK=${replayGain.trackPeak}`);
 
-        args.push('-c', 'copy', '-y', tempOutputPath);
+        args.push('-c', 'copy', '-y', toFfmpegPath(tempOutputPath));
 
         let stderrOutput = '';
         const proc = spawn(ffmpegPath, args, { stdio: ['pipe', 'ignore', 'pipe'] });
@@ -1205,7 +1234,7 @@ export function createFFmpegConverter(logger?: SyncLogger): AudioConverter {
             } catch {
               /* ignore */
             }
-          resolve({ success: false, error: `FFmpeg error: ${err.message}` });
+          resolve({ success: false, error: `FFmpeg error: ${stripNamespacePrefix(err.message)}` });
         });
 
         proc.on('close', (code: number) => {

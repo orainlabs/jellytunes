@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createApiClient, ApiError, createMockApiClient } from './sync-api';
-import { createMockConverter, createMockFileSystem } from './sync-files';
+import { createMockConverter, createMockFileSystem, toFfmpegPath } from './sync-files';
 import { createTestSyncCore, type SyncDependencies } from './sync-core';
 import type { SyncConfig, TrackInfo, ItemType, LyricsMode } from './types';
 import { LyricsModes } from './types';
@@ -260,7 +260,7 @@ describe('embedLyrics FFmpeg integration', () => {
 
       // Find the args passed to the FFmpeg call
       const ffmpegCall = spawnArgs.find(
-        (args) => args.includes('-i') && args.includes('/input.mp3'),
+        (args) => args.includes('-i') && args.includes(toFfmpegPath('/input.mp3')),
       );
       expect(ffmpegCall).toBeDefined();
 
@@ -323,7 +323,7 @@ describe('embedLyrics FFmpeg integration', () => {
       await converter.embedLyrics('/input.m4a', '/output.m4a', '[00:00]M4A lyrics', 'm4a');
 
       const ffmpegCall = spawnArgs.find(
-        (args) => args.includes('-i') && args.includes('/input.m4a'),
+        (args) => args.includes('-i') && args.includes(toFfmpegPath('/input.m4a')),
       );
       expect(ffmpegCall).toBeDefined();
 
@@ -371,7 +371,7 @@ describe('embedLyrics FFmpeg integration', () => {
       await converter.embedLyrics('/input.aac', '/output.aac', '[00:00]AAC lyrics', 'aac');
 
       const ffmpegCall = spawnArgs.find(
-        (args) => args.includes('-i') && args.includes('/input.aac'),
+        (args) => args.includes('-i') && args.includes(toFfmpegPath('/input.aac')),
       );
       expect(ffmpegCall).toBeDefined();
 

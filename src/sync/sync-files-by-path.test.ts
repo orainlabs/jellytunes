@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { PassThrough } from 'stream';
-import { createFFmpegConverter } from './sync-files';
+import { createFFmpegConverter, toFfmpegPath } from './sync-files';
 import { buildConvertTempPath } from './temp-path';
 import type { SyncLogger } from './types';
 
@@ -63,7 +63,7 @@ describe('ORAIN-0732 AC1 — convert*ToMp3 reads input by path', () => {
       const last = spawn.calls[spawn.calls.length - 1];
       const inputIdx = last.args.indexOf('-i');
       expect(inputIdx).toBeGreaterThanOrEqual(0);
-      expect(last.args[inputIdx + 1]).toBe(`file:${tmpPath}`);
+      expect(last.args[inputIdx + 1]).toBe(`file:${toFfmpegPath(tmpPath)}`);
       expect(last.args).not.toContain('pipe:0');
       // stdin no longer needs to be writable — stdio[0] should be 'ignore'
       expect((last.stdio as string[])[0]).toBe('ignore');
@@ -83,7 +83,7 @@ describe('ORAIN-0732 AC1 — convert*ToMp3 reads input by path', () => {
 
       const last = spawn.calls[spawn.calls.length - 1];
       const inputIdx = last.args.indexOf('-i');
-      expect(last.args[inputIdx + 1]).toBe(`file:${tmpPath}`);
+      expect(last.args[inputIdx + 1]).toBe(`file:${toFfmpegPath(tmpPath)}`);
       expect((last.stdio as string[])[0]).toBe('ignore');
     } finally {
       spawn.restore();
