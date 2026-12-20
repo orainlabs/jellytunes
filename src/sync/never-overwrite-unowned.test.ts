@@ -531,12 +531,43 @@ describe('playlists (.m3u8)', () => {
   });
 
   it('still updates a playlist written before the marker existed', async () => {
+    // A database from before the marker: the item is recorded, the column is not there.
     recordSyncCompleted(dest, 0, 0, 'success', [{ id: 'pl-1', name: 'Mix', type: 'playlist' }]);
+    closeDatabase();
+    const { createRequire } = await import('node:module');
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+    const raw = new DatabaseSync(join(h.userData, 'jellytunes.db'));
+    raw.exec('ALTER TABLE synced_files DROP COLUMN predates_marker');
+    raw.close();
+    initDatabase();
     put('Mix.m3u8', '#EXTM3U\n#EXTINF:-1,old\nold.flac\n');
 
     await syncPlaylist();
 
     expect(readFileSync(join(dest, 'Mix.m3u8'), 'utf8')).not.toContain('old.flac');
+  });
+
+  it("keeps a playlist of the user's on every later sync, once the app has recorded the item", async () => {
+    const mine = put('Mix.m3u8', '#EXTM3U\nmy own list.flac\n');
+    const before = snapshot(dest);
+
+    await syncPlaylist();
+    // What the app does after each sync.
+    recordSyncCompleted(dest, 0, 0, 'success', [{ id: 'pl-1', name: 'Mix', type: 'playlist' }]);
+    await syncPlaylist();
+
+    expectUserFilesUnchanged(before, [mine]);
+  });
+
+  it("keeps a playlist of the user's when the item is removed after the app recorded it", async () => {
+    const mine = put('Mix.m3u8', '#EXTM3U\nmy own list.flac\n');
+    const before = snapshot(dest);
+
+    await syncPlaylist();
+    recordSyncCompleted(dest, 0, 0, 'success', [{ id: 'pl-1', name: 'Mix', type: 'playlist' }]);
+    await playlistCore().removeItems(PLAYLIST.ids, PLAYLIST.types, dest);
+
+    expectUserFilesUnchanged(before, [mine]);
   });
 
   it("does not delete a playlist of the user's when removing an item with the same name", async () => {

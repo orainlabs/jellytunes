@@ -49,6 +49,7 @@ import {
   upsertSyncedTrack,
   getSyncedTracksForDevice,
   getSyncedTracksForItem,
+  getItemIdsPredatingPlaylistMarker,
   getSyncedItems,
   updateSyncedTrackSizes,
   type SyncedTrackRecord,
@@ -701,6 +702,7 @@ class SyncCoreImpl {
     serverPath: string | null,
     serverRootPath: string | null,
     lyricsMode: string = 'off',
+    writtenSize: number | null = null,
   ): void {
     const fn = this.deps.mockUpsert;
     if (fn) {
@@ -730,6 +732,7 @@ class SyncCoreImpl {
         serverPath,
         serverRootPath,
         lyricsMode,
+        ...(writtenSize === null ? [] : [writtenSize]),
       );
     }
   }
@@ -1827,6 +1830,12 @@ class SyncCoreImpl {
 
       await this.deleteOwnedFiles(ownedAlternates);
 
+      // Store the size on disk right away: it replaces the old one, so an
+      // interruption before finalizeTrack does not leave a stale size behind.
+      const sizeOnDisk = await this.deps.fs
+        .stat(outputPath)
+        .then((s) => s.size)
+        .catch(() => null);
       this.saveSyncedRecord(
         destinationPath,
         itemId,
@@ -1839,6 +1848,7 @@ class SyncCoreImpl {
         track.path ?? null,
         this.serverRootPath || null,
         options.lyricsMode ?? 'off',
+        sizeOnDisk,
       );
 
       // Handle lyrics (after file is written/copied)
@@ -3155,7 +3165,7 @@ class SyncCoreImpl {
       return false;
     }
     try {
-      return getSyncedItems(destinationPath).some((i) => i.id === playlistId);
+      return getItemIdsPredatingPlaylistMarker(destinationPath).has(playlistId);
     } catch {
       return false;
     }

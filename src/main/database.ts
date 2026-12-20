@@ -136,6 +136,15 @@ export function initDatabase(): void {
     db.exec('ALTER TABLE synced_files ADD COLUMN item_type TEXT');
   }
 
+  // Playlist files carry a marker since this column was added. Rows that exist
+  // when it is added predate the marker and may vouch for an unmarked .m3u8;
+  // every later row has 0. Runs once: the UPDATE sits inside the branch that
+  // adds the column.
+  if (!columnExists(db, 'synced_files', 'predates_marker')) {
+    db.exec('ALTER TABLE synced_files ADD COLUMN predates_marker INTEGER NOT NULL DEFAULT 0');
+    db.exec('UPDATE synced_files SET predates_marker = 1');
+  }
+
   // Migration: add server_root_path column if it doesn't exist (for stable path comparison)
   if (!columnExists(db, 'synced_tracks', 'server_root_path')) {
     db.exec('ALTER TABLE synced_tracks ADD COLUMN server_root_path TEXT');
@@ -258,6 +267,19 @@ export function getSyncedItemIds(mountPoint: string): Set<string> {
 
   const rows = database
     .prepare('SELECT item_id FROM synced_files WHERE device_id = ?')
+    .all(device.id) as { item_id: string }[];
+  return new Set(rows.map((r) => r.item_id));
+}
+
+/** Items recorded before playlist files carried a marker (see the migration). */
+export function getItemIdsPredatingPlaylistMarker(mountPoint: string): Set<string> {
+  const database = requireDb();
+  const device = database
+    .prepare('SELECT id FROM devices WHERE mount_point = ?')
+    .get(mountPoint) as { id: number } | undefined;
+  if (!device) return new Set();
+  const rows = database
+    .prepare('SELECT item_id FROM synced_files WHERE device_id = ? AND predates_marker = 1')
     .all(device.id) as { item_id: string }[];
   return new Set(rows.map((r) => r.item_id));
 }
