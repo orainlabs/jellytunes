@@ -5,9 +5,15 @@ on:
     branches: [main, develop]
   pull_request:
     branches: ['**']
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
+
+# One run per PR; a newer push (or label change) cancels the older run.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -65,3 +71,51 @@ jobs:
 
       - name: Run unit tests
         run: pnpm test:unit
+
+      - name: Build
+        run: pnpm build
+
+      - name: Check English-only rule
+        if: matrix.os == 'ubuntu-latest'
+        run: bash scripts/check-spanish.sh
+
+  # Fails while the PR carries the `needs-owner` label. Labels are read live
+  # from the API (not from the event payload) so a re-run sees the current
+  # state. Fails closed: any API error is a failure.
+  owner-ok:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check needs-owner label
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          labels="$(gh api "repos/${REPO}/issues/${PR}/labels" --paginate --jq '.[].name')" \
+            || { echo "Could not read PR labels; failing closed." >&2; exit 1; }
+          if printf '%s\n' "$labels" | grep -qx 'needs-owner'; then
+            echo "This PR has the needs-owner label: waiting for the owner." >&2
+            exit 1
+          fi
+          echo "No needs-owner label."
+
+  # The single required check: green only if every other job succeeded.
+  result:
+    if: always()
+    needs: [checks, owner-ok]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all jobs to succeed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = "success" ] || { echo "A job did not succeed." >&2; exit 1; }
+          done

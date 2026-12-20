@@ -1,16 +1,15 @@
 #!/usr/bin/env sh
 set -e
 
-echo "▶ typecheck..."
-pnpm run typecheck
+# Direct commits on main are refused: work goes through a branch and a PR.
+# scripts/release.sh sets JELLYTUNES_RELEASE_COMMIT=1 for its version bump.
+BRANCH="$(git symbolic-ref --short -q HEAD || true)"
+if [ "$BRANCH" = "main" ] && [ "${JELLYTUNES_RELEASE_COMMIT:-}" != "1" ]; then
+  echo "✗ Direct commits on main are not allowed. Create a branch and open a PR." >&2
+  exit 1
+fi
 
 echo "▶ lint + format (staged files)..."
 pnpm exec lint-staged
 
-echo "▶ unit tests..."
-pnpm run test:unit
-
-echo "▶ build..."
-pnpm run build
-
-echo "✓ all checks passed"
+echo "✓ pre-commit passed (run 'pnpm check' and 'pnpm test:unit' before opening a PR)"
