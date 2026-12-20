@@ -287,6 +287,8 @@ export interface SyncResult {
   tracksSkipped: number;
   /** Tracks left alone because a file of the user's was already in their place. */
   tracksKeptExisting?: number;
+  /** Tracks whose file name was shortened because the destination path is very long. */
+  tracksShortened?: number;
   /** Playlist files left alone because they are not ours. */
   playlistsKeptExisting?: number;
   /** Number of tracks re-tagged (metadata-only update, no re-download) */

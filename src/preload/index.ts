@@ -99,6 +99,7 @@ const api = {
     tracksCopied: number;
     tracksSkipped: number;
     tracksKeptExisting?: number;
+    tracksShortened?: number;
     playlistsKeptExisting?: number;
     tracksRetagged?: number;
     lyricsAdded?: number;

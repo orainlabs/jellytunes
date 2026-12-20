@@ -77,6 +77,8 @@ export function useSync({
     tracksSkipped: number;
     /** Files of the user's that were left as they were. */
     keptExisting?: number;
+    /** Tracks whose file name was shortened to fit the path limit. */
+    shortenedNames?: number;
     tracksRetagged: number;
     lyricsAdded?: number;
     removed: number;
@@ -274,6 +276,7 @@ export function useSync({
           tracksCopied: result.tracksCopied,
           tracksSkipped: result.tracksSkipped ?? 0,
           keptExisting: (result.tracksKeptExisting ?? 0) + (result.playlistsKeptExisting ?? 0),
+          shortenedNames: result.tracksShortened ?? 0,
           tracksRetagged: result.tracksRetagged ?? 0,
           lyricsAdded: result.lyricsAdded,
           removed: removedCount,
@@ -311,6 +314,7 @@ export function useSync({
             tracksCopied: result.tracksCopied,
             tracksSkipped: result.tracksSkipped ?? 0,
             keptExisting: (result.tracksKeptExisting ?? 0) + (result.playlistsKeptExisting ?? 0),
+            shortenedNames: result.tracksShortened ?? 0,
             tracksRetagged: result.tracksRetagged ?? 0,
             lyricsAdded: result.lyricsAdded,
             removed: removedCount,

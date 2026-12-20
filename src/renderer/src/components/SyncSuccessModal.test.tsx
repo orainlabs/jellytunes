@@ -52,6 +52,16 @@ const defaultProps = {
 
 describe('SyncSuccessModal', () => {
   // AC: success state shows counts
+  it('tells the user when file names were shortened because the path is very long (#47)', () => {
+    render(<SyncSuccessModal {...defaultProps} shortenedNames={3} />);
+    expect(screen.getByText(/3 file names were shortened/)).toBeInTheDocument();
+  });
+
+  it('does not mention shortened names when none were', () => {
+    render(<SyncSuccessModal {...defaultProps} />);
+    expect(screen.queryByText(/shortened/)).not.toBeInTheDocument();
+  });
+
   it('shows tracks copied, skipped, and removed counts on success', () => {
     render(<SyncSuccessModal {...defaultProps} />);
     expect(screen.getByText('Copied:')).toBeInTheDocument();
