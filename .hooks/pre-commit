@@ -12,4 +12,4 @@ fi
 echo "▶ lint + format (staged files)..."
 pnpm exec lint-staged
 
-echo "✓ pre-commit passed (run 'pnpm check' and 'pnpm test:unit' before opening a PR)"
+echo "✓ pre-commit passed (before a PR run typecheck and the test files you touched; CI runs the rest)"
