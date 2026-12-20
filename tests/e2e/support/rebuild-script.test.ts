@@ -3,23 +3,28 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 describe('rebuild.sh image pinning', () => {
-  it('pins v12 image to immutable timestamped tag, not bare rc tag', () => {
-    // RUNTIME ASSUMPTION: the v12 e2e image tag must be immutable (contains .YYYYMMDD-HHMMSS)
-    // so re-runs on any machine provision the same server build; a moving rc tag silently
-    // changes the audited target.
+  it('pins every image to an immutable timestamped tag, not a moving one', () => {
+    // RUNTIME ASSUMPTION: each e2e image tag contains a .YYYYMMDD-HHMMSS build stamp so
+    // re-runs on any machine (and CI) provision the same server build; a moving tag such
+    // as "12.4" would silently change the audited target.
     const rebuildScript = readFileSync(join(__dirname, '../docker/rebuild.sh'), 'utf-8');
 
-    // Verify v12 case uses a timestamped tag (e.g., 12.0-rc7.20260831-232051)
-    // Pattern: JELLYFIN_IMAGE="jellyfin/jellyfin:12.0-rc7.<YYYYMMDD-HHMMSS>"
-    const v12Match = rebuildScript.match(/v12\)\s+JELLYFIN_IMAGE="([^"]+)"/);
-    expect(v12Match).toBeTruthy();
-    const v12Tag = v12Match![1];
+    const images = [...rebuildScript.matchAll(/JELLYFIN_IMAGE="(jellyfin\/jellyfin:[^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(images.length).toBe(2);
+    for (const image of images) {
+      expect(image).toMatch(/:\d+\.\d+(\.\d+)?\.\d{8}-\d{6}$/);
+    }
+    expect(images.some((i) => i.startsWith('jellyfin/jellyfin:12.4.'))).toBe(true);
+    expect(images.some((i) => i.startsWith('jellyfin/jellyfin:10.11.11.'))).toBe(true);
+  });
 
-    // Assert it is the immutable timestamped variant
-    expect(v12Tag).toMatch(/12\.0-rc7\.\d{8}-\d{6}/);
-
-    // Assert it does NOT use the bare rc tag (which is a moving tag)
-    expect(v12Tag).not.toBe('jellyfin/jellyfin:12.0-rc7');
+  it('edits system.xml with the sed form that works on both GNU and BSD', () => {
+    const rebuildScript = readFileSync(join(__dirname, '../docker/rebuild.sh'), 'utf-8');
+    // `sed -i ''` (BSD only) fails on Linux; `sed -i.bak` works on both.
+    expect(rebuildScript).not.toMatch(/sed -i ''/);
+    expect(rebuildScript).toMatch(/sed -i\.bak /);
   });
 });
 
@@ -48,33 +53,33 @@ describe('rebuild.sh harness correctness', () => {
 });
 
 describe('docker-compose files have unique project names', () => {
-  it('docker-compose.v11.yml declares a unique top-level name:', () => {
-    const composeV11 = readFileSync(join(__dirname, '../docker-compose.v11.yml'), 'utf-8');
+  it('docker-compose.10.11.11.yml declares a unique top-level name:', () => {
+    const composeV11 = readFileSync(join(__dirname, '../docker-compose.10.11.11.yml'), 'utf-8');
 
     // Look for a top-level "name:" field in YAML (should be at the start of a line, not indented under services)
     const nameMatch = composeV11.match(/^name:\s*(.+)$/m);
     expect(nameMatch).toBeTruthy(
-      'docker-compose.v11.yml must declare a top-level `name:` field; ' +
+      'docker-compose.10.11.11.yml must declare a top-level `name:` field; ' +
         'distinct compose project names so `pnpm test:e2e` can hold both Jellyfin containers up at once',
     );
-    expect(nameMatch?.[1]?.trim()).toBe('jellytunes-e2e-v11');
+    expect(nameMatch?.[1]?.trim()).toBe('jellytunes-e2e-10-11-11');
   });
 
-  it('docker-compose.v12.yml declares a unique top-level name:', () => {
-    const composeV12 = readFileSync(join(__dirname, '../docker-compose.v12.yml'), 'utf-8');
+  it('docker-compose.12.4.yml declares a unique top-level name:', () => {
+    const composeV12 = readFileSync(join(__dirname, '../docker-compose.12.4.yml'), 'utf-8');
 
     // Look for a top-level "name:" field in YAML
     const nameMatch = composeV12.match(/^name:\s*(.+)$/m);
     expect(nameMatch).toBeTruthy(
-      'docker-compose.v12.yml must declare a top-level `name:` field; ' +
+      'docker-compose.12.4.yml must declare a top-level `name:` field; ' +
         'distinct compose project names prevent the second `docker compose up` from evicting the first',
     );
-    expect(nameMatch?.[1]?.trim()).toBe('jellytunes-e2e-v12');
+    expect(nameMatch?.[1]?.trim()).toBe('jellytunes-e2e-12-4');
   });
 
-  it('v11 and v12 have different project names (Bug B fix)', () => {
-    const composeV11 = readFileSync(join(__dirname, '../docker-compose.v11.yml'), 'utf-8');
-    const composeV12 = readFileSync(join(__dirname, '../docker-compose.v12.yml'), 'utf-8');
+  it('the two compose files have different project names (Bug B fix)', () => {
+    const composeV11 = readFileSync(join(__dirname, '../docker-compose.10.11.11.yml'), 'utf-8');
+    const composeV12 = readFileSync(join(__dirname, '../docker-compose.12.4.yml'), 'utf-8');
 
     const nameV11 = composeV11.match(/^name:\s*(.+)$/m)?.[1]?.trim();
     const nameV12 = composeV12.match(/^name:\s*(.+)$/m)?.[1]?.trim();

@@ -1,5 +1,15 @@
 import { defineConfig } from '@playwright/test';
 
+// One entry per Jellyfin version under test: exact versions, not lineage labels.
+// 12.4 is the main target; 10.11.11 is the last of the old line.
+const SERVERS = [
+  { version: '10.11.11', project: 'jellyfin-10.11.11', port: 8096, major: 10 },
+  { version: '12.4', project: 'jellyfin-12.4', port: 8097, major: 12 },
+];
+
+// Projects named on the command line (`--project=jellyfin-12.4`), if any.
+const selected = process.argv.filter((a) => a.startsWith('--project=')).map((a) => a.slice(10));
+
 export default defineConfig({
   testDir: './specs',
   timeout: 180_000,
@@ -13,45 +23,27 @@ export default defineConfig({
   globalSetupTimeout: 120_000,
   reporter: [['list'], ['html', { outputFolder: './report', open: 'never' }]],
   outputDir: './.artifacts',
-  // `webServer` is a top-level option — Playwright ignores it inside a project
-  // entry. Both Jellyfin containers are started for every invocation (a
-  // single-project run just leaves the other one idle); with distinct compose
-  // project names (docker-compose.v{11,12}.yml `name:`) they coexist on 8096 /
-  // 8097. `reuseExistingServer` makes an already-running container a no-op.
-  webServer: [
-    {
-      command: 'docker compose -f docker-compose.v11.yml up --wait',
-      url: 'http://127.0.0.1:8096/System/Info/Public',
+  // `webServer` is a top-level option, so it cannot live inside a project
+  // entry. Start only the containers of the projects being run: CI runs one
+  // version per job, and a local run without --project starts both. With
+  // distinct compose project names (`name:` in each compose file) they coexist
+  // on 8096 / 8097. `reuseExistingServer` makes an already-running one a no-op.
+  webServer: SERVERS.filter((s) => selected.length === 0 || selected.includes(s.project)).map(
+    (s) => ({
+      command: `docker compose -f docker-compose.${s.version}.yml up --wait`,
+      url: `http://127.0.0.1:${s.port}/System/Info/Public`,
       reuseExistingServer: true,
       timeout: 120_000,
-      stdout: 'pipe',
-      stderr: 'pipe',
+      stdout: 'pipe' as const,
+      stderr: 'pipe' as const,
+    }),
+  ),
+  projects: SERVERS.map((s) => ({
+    name: s.project,
+    use: {
+      baseURL: `http://127.0.0.1:${s.port}`,
+      jellyfinVersion: s.version,
+      jellyfinExpectedMajor: s.major,
     },
-    {
-      command: 'docker compose -f docker-compose.v12.yml up --wait',
-      url: 'http://127.0.0.1:8097/System/Info/Public',
-      reuseExistingServer: true,
-      timeout: 120_000,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    },
-  ],
-  projects: [
-    {
-      name: 'jellyfin-v11',
-      use: {
-        baseURL: 'http://127.0.0.1:8096',
-        jellyfinVersion: 'v11',
-        jellyfinExpectedMajor: 10,
-      },
-    },
-    {
-      name: 'jellyfin-v12',
-      use: {
-        baseURL: 'http://127.0.0.1:8097',
-        jellyfinVersion: 'v12',
-        jellyfinExpectedMajor: 12,
-      },
-    },
-  ],
+  })),
 });

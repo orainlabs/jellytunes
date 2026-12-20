@@ -4,16 +4,17 @@
 # Re-run this after bumping JELLYFIN_IMAGE or changing the fixtures.
 #
 # Usage:
-#   rebuild.sh           # default: v11 (10.10.3) — preserves current behavior
-#   rebuild.sh v11       # 10.10.3  → jellytunes-e2e:1-v11
-#   rebuild.sh v12       # 12.0-rc7.20260831-232051 → jellytunes-e2e:1-v12
+#   rebuild.sh           # default: 12.4 (the main target)
+#   rebuild.sh 12.4      # 12.4.20261026-211555     → jellytunes-e2e:1-12.4
+#   rebuild.sh 10.11.11  # 10.11.11.20260606-153911 → jellytunes-e2e:1-10.11.11
 set -euo pipefail
 
-VERSION="${1:-v11}"
+VERSION="${1:-12.4}"
 case "$VERSION" in
-  v11) JELLYFIN_IMAGE="jellyfin/jellyfin:10.10.3"  ;;
-  v12) JELLYFIN_IMAGE="jellyfin/jellyfin:12.0-rc7.20260831-232051" ;;  # Immutable timestamped tag to prevent silently changing targets
-  *) echo "Unknown version '$VERSION'. Expected: v11 | v12" >&2; exit 2 ;;
+  # Immutable timestamped tags: a moving tag would silently change the audited target.
+  12.4)     JELLYFIN_IMAGE="jellyfin/jellyfin:12.4.20261026-211555" ;;
+  10.11.11) JELLYFIN_IMAGE="jellyfin/jellyfin:10.11.11.20260606-153911" ;;
+  *) echo "Unknown version '$VERSION'. Expected: 12.4 | 10.11.11" >&2; exit 2 ;;
 esac
 
 BUILD_NAME="jellytunes-e2e-build-$VERSION"
@@ -26,15 +27,12 @@ MUSIC="$ROOT/tests/e2e/fixtures/music"
 
 export JELLYFIN_VERSION="$VERSION"
 # The throwaway container always listens on 8096 internally, but the compose
-# file maps a different host port for v12 (8097). Provision against the
+# file maps a different host port for 12.4 (8097). Provision against the
 # internal port (8096) so the API client inside the container is reachable,
 # but rewrite the host:port written into .server.<v>.json to the one the
 # compose file will expose — otherwise the test runner hits the wrong port.
-case "$VERSION" in
-  v11) PROVISION_URL="http://127.0.0.1:8096" ;;
-  v12) PROVISION_URL="http://127.0.0.1:8096" ;;  # throwaway listens on 8096 internally
-esac
-export JELLYFIN_URL="$PROVISION_URL"
+# The throwaway listens on 8096 internally for every version.
+export JELLYFIN_URL="http://127.0.0.1:8096"
 
 echo "==> Building $TARGET_IMAGE from $JELLYFIN_IMAGE"
 echo "==> Generating fixtures"
@@ -57,19 +55,17 @@ echo "==> Extracting provisioned state"
 # RUNTIME ASSUMPTION: the throwaway must be stopped so SQLite checkpoints its WAL before
 # the config/cache tree is copied; a live-container snapshot bakes an inconsistent DB that
 # crashes Jellyfin 12's migration service on boot (exit 139, InvalidOperationException in
-# JellyfinMigrationService). Stop unconditionally for both v11 and v12.
+# JellyfinMigrationService). Stop unconditionally for every version.
 docker stop "$BUILD_NAME" >/dev/null 2>&1
 docker cp "$BUILD_NAME:/config" "$DOCKER_DIR/provisioned-config"
 docker cp "$BUILD_NAME:/cache" "$DOCKER_DIR/provisioned-cache"
 
-if [ "$VERSION" = "v12" ]; then
-  echo "==> Hardening v12: disabling legacy auth (X-Emby-Token) so the e2e suite"
+if [ "${VERSION%%.*}" = "12" ]; then
+  echo "==> Hardening Jellyfin 12: disabling legacy auth (X-Emby-Token) so the e2e suite"
   echo "    exercises the modern Authorization: MediaBrowser ... header path."
-  # Jellyfin v12 stores its config under /config/config/system.xml inside the
-  # container. v11 uses /config/system.xml at the top of the volume, but the
-  # rebuild.sh flow copies the entire /config out, so the relative path
-  # inside the extracted tree is "config/system.xml" for v12 and "system.xml"
-  # for v11.
+  # Jellyfin 12 stores its config under /config/config/system.xml inside the
+  # container; older lines use /config/system.xml at the top of the volume.
+  # The flow copies the entire /config out, so look in both places.
   for CANDIDATE in "$DOCKER_DIR/provisioned-config/config/system.xml" "$DOCKER_DIR/provisioned-config/system.xml"; do
     if [ -f "$CANDIDATE" ]; then
       SYS_XML="$CANDIDATE"
@@ -86,12 +82,13 @@ if [ "$VERSION" = "v12" ]; then
   # XML parser tolerates top-level <EnableLegacyAuthorization> and writes
   # it back into the correct section on next save.
   if grep -q "<EnableLegacyAuthorization" "$SYS_XML"; then
-    sed -i '' 's|<EnableLegacyAuthorization>[^<]*</EnableLegacyAuthorization>|<EnableLegacyAuthorization>false</EnableLegacyAuthorization>|' "$SYS_XML"
+    # `-i.bak` is the one form both GNU sed (Linux CI) and BSD sed (macOS) accept.
+    sed -i.bak 's|<EnableLegacyAuthorization>[^<]*</EnableLegacyAuthorization>|<EnableLegacyAuthorization>false</EnableLegacyAuthorization>|' "$SYS_XML" && rm -f "$SYS_XML.bak"
   else
     # Inject just before </ServerConfiguration> so the file stays well-formed.
     # If the closing tag is missing for some reason, append at end-of-file.
     if grep -q "</ServerConfiguration>" "$SYS_XML"; then
-      sed -i '' 's|</ServerConfiguration>|<EnableLegacyAuthorization>false</EnableLegacyAuthorization></ServerConfiguration>|' "$SYS_XML"
+      sed -i.bak 's|</ServerConfiguration>|<EnableLegacyAuthorization>false</EnableLegacyAuthorization></ServerConfiguration>|' "$SYS_XML" && rm -f "$SYS_XML.bak"
     else
       printf '\n<EnableLegacyAuthorization>false</EnableLegacyAuthorization>\n' >> "$SYS_XML"
     fi

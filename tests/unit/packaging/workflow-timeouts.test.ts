@@ -33,6 +33,7 @@ import { describe, expect, it } from 'vitest';
  */
 const MIN_TIMEOUT_MINUTES: Readonly<Record<string, number>> = {
   'checks.yml': 30,
+  'e2e.yml': 30,
   'deploy-workers.yml': 30,
   'build-test.yml': 180,
   'release.yml': 180,

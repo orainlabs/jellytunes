@@ -1,0 +1,80 @@
+name: E2E
+
+# The real Electron app against a real Jellyfin in Docker, on Linux.
+#
+# - Pull requests that touch the app or the harness: Jellyfin 12.4 (the main target).
+# - Before a release (a v* tag, or a manual run): 12.4 and 10.11.11 (the last of the old line).
+#
+# Not part of the required `result` check yet: it is advisory until it has run about ten
+# times without a false failure. The versions are pinned to exact image tags in
+# tests/e2e/docker/rebuild.sh; raise them in a PR of their own.
+
+on:
+  pull_request:
+    branches: ['**']
+    paths:
+      - 'src/**'
+      - 'tests/e2e/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/e2e.yml'
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e:
+    name: e2e (Jellyfin ${{ matrix.jellyfin }})
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        jellyfin: ${{ fromJSON(github.event_name == 'pull_request' && '["12.4"]' || '["12.4","10.11.11"]') }}
+
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@0355742c943ddb13ca8a6b700f824231caa91e75
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev xvfb
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Provision Jellyfin ${{ matrix.jellyfin }}
+        run: bash tests/e2e/docker/rebuild.sh ${{ matrix.jellyfin }}
+
+      # `pretest:e2e` builds the app. Electron needs a display: xvfb provides one.
+      - name: Run E2E
+        run: xvfb-run -a pnpm test:e2e --project=jellyfin-${{ matrix.jellyfin }}
+
+      - name: Jellyfin log (on failure)
+        if: failure()
+        run: docker logs jellytunes-e2e-$(echo '${{ matrix.jellyfin }}' | tr . -) 2>&1 | tail -200 || true
+
+      - name: Upload report (on failure)
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: e2e-report-${{ matrix.jellyfin }}
+          path: |
+            tests/e2e/report
+            tests/e2e/.artifacts
+          retention-days: 7

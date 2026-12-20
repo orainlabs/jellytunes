@@ -1,9 +1,9 @@
-name: jellytunes-e2e-v11
+name: jellytunes-e2e-10-11-11
 
 services:
   jellyfin:
-    image: jellytunes-e2e:1-v11
-    container_name: jellytunes-e2e-v11
+    image: jellytunes-e2e:1-10.11.11
+    container_name: jellytunes-e2e-10-11-11
     ports:
       - '8096:8096'
     volumes:
