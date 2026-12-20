@@ -330,13 +330,13 @@ export function shrinkBasenameToMaxPath(basename: string, dirWithSep: string): s
     // album prefix before it as the budget has room for, ended by the tag
     // of the full name so two albums in one folder cannot collide.
     const prefixBudget = available - trackNumTail.length - 1;
-    const candidate =
-      prefixBudget >= NAME_TAG_LENGTH
-        ? `${cutWithTag(stem, basename, prefixBudget)} ${trackNumTail}${ext}`
-        : `${trackNumTail}${ext}`;
-    if (dirWithSep.length + candidate.length <= WINDOWS_MAX_PATH) {
-      return candidate;
+    if (prefixBudget >= NAME_TAG_LENGTH) {
+      return `${cutWithTag(stem, basename, prefixBudget)} ${trackNumTail}${ext}`;
     }
+    // No room for a prefix and its tag. When a prefix was dropped, two albums
+    // can share this tail, so the tail itself carries the tag.
+    if (stem === trackNumTail) return `${trackNumTail}${ext}`;
+    return `${cutWithTag(trackNumTail, basename, available)}${ext}`;
   }
 
   // Fallback shrink: the name is cut to what fits and the START is kept, so a
@@ -372,6 +372,11 @@ function cutWithTag(text: string, original: string, room: number): string {
     const lead = text.match(/^\d{1,3}/)?.[0] ?? '';
     if (lead && room <= lead.length) return lead.slice(0, Math.max(1, room));
     return `${lead}${tag.slice(0, Math.max(1, room - lead.length))}`;
+  }
+  const lead = text.match(/^\d{1,3}/)?.[0] ?? '';
+  if (room - NAME_TAG_LENGTH < lead.length) {
+    // Never cut into the track number: keep it whole and shorten the tag.
+    return `${lead}${tag.slice(0, room - lead.length)}`;
   }
   return `${text.slice(0, room - NAME_TAG_LENGTH).trimEnd()}${tag}`;
 }
