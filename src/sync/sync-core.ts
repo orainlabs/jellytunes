@@ -381,6 +381,17 @@ function cutWithTag(text: string, original: string, room: number): string {
   return `${text.slice(0, room - NAME_TAG_LENGTH).trimEnd()}${tag}`;
 }
 
+/**
+ * Format of the file that is on disk: its extension. Lyrics and ReplayGain are
+ * written into that file, so the source format is wrong after a conversion
+ * (a FLAC converted to MP3 is an MP3). Falls back to the track's format when
+ * the path has no extension.
+ */
+function outputFormat(outputPath: string, trackFormat: string): string {
+  const ext = outputPath.match(/\.([A-Za-z0-9]+)$/)?.[1];
+  return (ext ?? trackFormat).toLowerCase();
+}
+
 export interface ResolveTrackDestinationPathInput {
   track: {
     id: string;
@@ -3988,7 +3999,7 @@ class SyncCoreImpl {
         // Embed lyrics into the audio file
         // For embed mode, strip LRC timestamps — plain text works with more players
         const plainTextLyrics = lyrics.replace(/^\[\d{2}:\d{2}\.\d{2}\]/gm, '').trim();
-        const format = track.format.toLowerCase();
+        const format = outputFormat(outputPath, track.format);
         const result = await this.deps.converter.embedLyrics?.(
           outputPath,
           outputPath,
@@ -4028,7 +4039,7 @@ class SyncCoreImpl {
       const replayGain = await this.deps.api.fetchReplayGain(track.id);
       if (!replayGain) return;
 
-      const format = track.format.toLowerCase();
+      const format = outputFormat(outputPath, track.format);
       const result = await this.deps.converter.embedReplayGain?.(
         outputPath,
         outputPath,

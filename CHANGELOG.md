@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- **Lyrics and ReplayGain tags were lost on FLAC converted to MP3** ([#49](https://github.com/orainlabs/jellytunes/issues/49)). They were written with the source format instead of the format of the file on the device, and FFmpeg failed.
 - **Windows: conversions failed on tracks whose destination path reached 260 characters** ([#27](https://github.com/orainlabs/jellytunes/issues/27)). FFmpeg could not open the temporary input and exited with code 1. On Windows, and on NTFS, FAT32 and exFAT destinations, a file name that would push the path past the limit is now cut to fit. The start of the name, with the track number, is kept; when part of the name is dropped it ends with a short tag (for example `~a1b2`) made from the full name, so two tracks almost never share a file name (with 4 or fewer free characters they still can). The sync summary tells you how many names were shortened. On Windows, FFmpeg and ffprobe now get every path in the `\\?\` form, so a conversion no longer fails in a destination folder longer than 245 characters.
 - **Playlist (`.m3u8`) entries now point at the file that was actually written**, including converted extensions and sanitised or shortened names. The playlist and the sync used to build the path separately.
 
