@@ -2010,7 +2010,12 @@ class SyncCoreImpl {
             // (a stream already in error state does not re-emit
             // `'error'`). The `done` guard makes both 'close' and
             // 'finish' safe to call in any order.
-            stream.on('close', () => cleanup());
+            // A source that ended normally is done when the write stream
+            // finishes. Resolving on its close would read the temp file before
+            // the last bytes are flushed (seen as "0 B" on Windows).
+            stream.on('close', () => {
+              if (!(stream as unknown as { readableEnded?: boolean }).readableEnded) cleanup();
+            });
             writeStream.on('close', () => cleanup());
             armStallTimer();
             stream.pipe(writeStream);
