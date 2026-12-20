@@ -2258,14 +2258,6 @@ class SyncCoreImpl {
   }
 
   /**
-   * Write a file on the destination without ever leaving a partial file under
-   * its real name: `write` fills a hidden temporary name in the same folder,
-   * the result is checked (it exists, is not empty, and matches `expectedSize`
-   * when known), and only then is it renamed over `finalPath`. On any failure
-   * the temporary file is removed and `finalPath` is left exactly as it was.
-   * The rename stays on one device, so it is atomic and never a second copy.
-   */
-  /**
    * Remove temporary files that an earlier run left in `dir` (a drive pulled
    * mid-write cannot clean up after itself). Once per folder per run, and only
    * names matching the exact temporary-name pattern.
@@ -2295,6 +2287,14 @@ class SyncCoreImpl {
     }
   }
 
+  /**
+   * Write a file on the destination without ever leaving a partial file under
+   * its real name: `write` fills a hidden temporary name in the same folder,
+   * the result is checked (it exists, is not empty, and matches `expectedSize`
+   * when known), and only then is it renamed over `finalPath`. On any failure
+   * the temporary file is removed and `finalPath` is left exactly as it was.
+   * The rename stays on one device, so it is atomic and never a second copy.
+   */
   private async writeViaTempName(
     finalPath: string,
     write: (tempPath: string) => Promise<void>,

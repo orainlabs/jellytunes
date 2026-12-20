@@ -385,7 +385,7 @@ describe('temporary names', () => {
     expect(final.length).toBeLessThanOrEqual(259);
     const temp = partTempPath(final.replace(/\\/g, '/'));
     expect(temp.length).toBeLessThanOrEqual(final.length);
-    expect(isPartFileName(temp.split('/').pop()!)).toBe(true);
+    expect(isPartFileName(temp.split(/[\\/]/).pop()!)).toBe(true);
   });
 
   it('are recognised only by the exact pattern', () => {
