@@ -501,6 +501,12 @@ export interface ItemDiff {
   }>;
 }
 
+/** A selected item whose tracks could not be fetched from the server. */
+export interface FetchFailure {
+  itemId: string;
+  error: string;
+}
+
 /**
  * Complete diff analysis result for a sync operation.
  */

@@ -13,6 +13,7 @@
 - The sync preview of a device that was synced before now counts the tracks that are missing from it and the files that are going to move. On the first visit it showed them as already on the device, or left them out.
 - Quitting JellyTunes right after opening it could leave the process running in the background. It now exits. Found on Linux.
 - A detected drive that you also added with "Add folder" is listed once, under Devices, not a second time under Folders.
+- One album that was deleted on the server no longer makes the other selected albums fail to load. A selected item that cannot be loaded is no longer counted as removed in the preview.
 
 ## [0.7.3] — 2026-12-21
 

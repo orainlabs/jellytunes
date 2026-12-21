@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 // Import new sync module
 import { createSyncCore, type CoverArtMode, type TrackInfo } from '../sync';
 import { createNodeFileSystem } from '../sync/sync-files';
+import type { FetchFailure } from '../sync/types';
 // ORAIN-0562: main-side wrapper that injects the auth identity (client/version/
 // device/deviceId) so call sites in `main/index.ts` don't repeat themselves.
 import { createMainApiClient } from './api-client';
@@ -1173,6 +1174,7 @@ ipcMain.handle(
       // AC-4: Pre-load tracks from cache for all itemIds
       const preloadedTracks = new Map<string, TrackInfo[]>();
       const cacheMisses: string[] = [];
+      let fetchFailures: FetchFailure[] = [];
 
       for (const itemId of itemIds) {
         const cacheKey = _buildTrackCacheKey(
@@ -1207,10 +1209,11 @@ ipcMain.handle(
         const cacheMissTypesMap = new Map(
           cacheMisses.map((id) => [id, itemTypes[id] ?? 'album']),
         ) as Map<string, 'artist' | 'album' | 'playlist' | 'albumArtist' | 'genre'>;
-        const { tracks: fetchedTracks } = await api.getTracksForItems(
+        const { tracks: fetchedTracks, failedItems } = await api.getTracksForItems(
           cacheMisses,
           cacheMissTypesMap,
         );
+        fetchFailures = failedItems ?? [];
 
         // Store in cache and add to preloadedTracks
         const tracksByItem = new Map<string, TrackInfo[]>();
@@ -1257,6 +1260,7 @@ ipcMain.handle(
         diffOptions,
         preloadedTracks,
         fsForPreview,
+        fetchFailures,
       );
       return { success: true, ...result };
     } catch (error) {

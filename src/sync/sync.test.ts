@@ -3065,6 +3065,7 @@ describe('Server Root Path - Original Path Usage', () => {
           getTracksForItems: async () => ({
             tracks: [],
             errors: ['Failed to fetch album album-fail: Connection refused'],
+            failedItems: [{ itemId: 'album-fail', error: 'Connection refused' }],
           }),
         }),
       });
