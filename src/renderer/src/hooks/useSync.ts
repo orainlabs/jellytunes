@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useRemovalCheck } from './useRemovalCheck';
 import { deduplicateByKey } from '../../../sync/track-dedup';
 import type {
   JellyfinConfig,
@@ -101,6 +102,15 @@ export function useSync({
     const folder = await window.api.selectFolder();
     if (folder) setSyncFolder(folder);
   };
+
+  const {
+    removalCheck,
+    tickedFolders,
+    checkRemoved,
+    resetRemovalCheck,
+    toggleRemovalFolder,
+    confirmedRemovals,
+  } = useRemovalCheck();
 
   const buildItemTypesMap = () => {
     const artistIds = artists.filter((a) => selectedArtists.has(a.Id)).map((a) => a.Id);
@@ -270,7 +280,9 @@ export function useSync({
         itemNames: names,
         destinationPath: syncFolder,
         options: { convertToMp3, bitrate, coverArtMode, lyricsMode, id3TagVersion },
+        confirmedRemovals: confirmedRemovals(),
       });
+      const totalRemoved = removedCount + (result.tracksRemoved ?? 0);
 
       unsubscribe?.();
       setSyncProgress(null);
@@ -286,7 +298,7 @@ export function useSync({
           shortenedNames: result.tracksShortened ?? 0,
           tracksRetagged: result.tracksRetagged ?? 0,
           lyricsAdded: result.lyricsAdded,
-          removed: removedCount,
+          removed: totalRemoved,
           errors: [...removeErrors, ...result.errors],
           lyricsMode,
         });
@@ -324,7 +336,7 @@ export function useSync({
             shortenedNames: result.tracksShortened ?? 0,
             tracksRetagged: result.tracksRetagged ?? 0,
             lyricsAdded: result.lyricsAdded,
-            removed: removedCount,
+            removed: totalRemoved,
             errors: [...removeErrors, ...result.errors],
             lyricsMode,
           });
@@ -335,7 +347,7 @@ export function useSync({
             tracksSkipped: 0,
             tracksRetagged: 0,
             lyricsAdded: 0,
-            removed: 0,
+            removed: totalRemoved,
             errors: [...removeErrors, ...result.errors],
           });
         }
@@ -394,6 +406,8 @@ export function useSync({
       });
       return;
     }
+
+    resetRemovalCheck();
 
     // Delete-only: show preview with will-remove info, then sync
     if (selectedTracks.size === 0) {
@@ -689,6 +703,26 @@ export function useSync({
       isTrackCountEstimate,
     });
     setShowPreview(true);
+
+    // Only items already on the device can hold a track the server dropped.
+    if ([...selectedTracks].some((id) => syncedIds.has(id))) {
+      const { artistIds, albumArtistIds, albumIds, playlistIds, genreIds, map } =
+        buildItemTypesMap();
+      void checkRemoved({
+        serverUrl: jellyfinConfig.url,
+        apiKey: jellyfinConfig.apiKey,
+        userId,
+        itemIds: [
+          ...artistIds,
+          ...albumArtistIds,
+          ...albumIds,
+          ...playlistIds,
+          ...genreIds,
+        ].filter(Boolean),
+        itemTypes: map,
+        destinationPath: syncFolder,
+      });
+    }
   };
 
   const handleCancelSync = async (): Promise<void> => {
@@ -720,6 +754,9 @@ export function useSync({
     showPreview,
     setShowPreview,
     previewData,
+    removalCheck,
+    tickedFolders,
+    toggleRemovalFolder,
     syncSuccessData,
     setSyncSuccessData,
     handleSelectSyncFolder,

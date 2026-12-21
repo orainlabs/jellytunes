@@ -1,4 +1,5 @@
 import { type ElectronAPI } from '@electron-toolkit/preload';
+import type { RemovedOnServerSummary } from '../../sync/removal-summary';
 
 interface UsbDevice {
   device: string;
@@ -73,8 +74,10 @@ interface Api {
       lyricsMode?: 'off' | 'embed' | 'lrc';
       id3TagVersion?: 'v2.4' | 'v2.3';
     };
+    confirmedRemovals?: string[];
   }) => Promise<{
     success: boolean;
+    tracksRemoved?: number;
     tracksCopied: number;
     tracksSkipped: number;
     tracksKeptExisting?: number;
@@ -87,6 +90,14 @@ interface Api {
     errors: Array<{ trackName: string; message: string; phase?: string }>;
     totalSizeBytes?: number;
   }>;
+  findRemoved: (options: {
+    serverUrl: string;
+    apiKey: string;
+    userId: string;
+    itemIds: string[];
+    itemTypes: Record<string, 'artist' | 'albumArtist' | 'album' | 'playlist' | 'genre'>;
+    destinationPath: string;
+  }) => Promise<{ success: boolean } & RemovedOnServerSummary>;
   cancelSync: () => Promise<{ cancelled: boolean }>;
   onSyncProgress: (callback: (progress: SyncProgress) => void) => (() => void) | undefined;
   isFfmpegAvailable: () => Promise<boolean>;
