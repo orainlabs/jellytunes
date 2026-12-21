@@ -4,7 +4,7 @@ name: Packaged app (Windows)
 on:
   # Temporary, until the PR: proves the steps on this branch.
   push:
-    branches: ['ci/windows-packaged']
+    branches: ['proof/pr55-windows']
 
 permissions:
   contents: read
@@ -30,17 +30,26 @@ jobs:
       - uses: actions/setup-python@c8813ba1bc76ebf779b911ad8ffccbf2e449cb48
         with:
           python-version: '3.11'
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+        with:
+          ref: 46f0d25ecb3e19b52a3b4f88b119d8573546185e # 0.7.3 as released
+          path: old
       - run: pnpm install --frozen-lockfile
 
-      - name: Build and install
+      - name: Build the released installer and this one
         run: |
-          pnpm build
-          pnpm exec electron-builder --win --x64 --publish never
-          $installer = Get-ChildItem release -Filter *.exe | Select-Object -First 1
-          Start-Process $installer.FullName -ArgumentList '/S' -Wait
-          $app = "$env:LOCALAPPDATA\Programs\jellytunes\JellyTunes.exe"
-          if (-not (Test-Path $app)) { throw "Not found after install: $app" }
-          "JT_E2E_APP=$app" >> $env:GITHUB_ENV
+          foreach ($t in @(@('old', 'old'), @('.', 'new'))) {
+            Push-Location $t[0]
+            if ($t[0] -eq 'old') { pnpm install --frozen-lockfile }
+            pnpm build
+            if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+            pnpm exec electron-builder --win --x64 --publish never
+            if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+            $exe = Get-ChildItem release -Filter *.exe | Select-Object -First 1
+            Copy-Item $exe.FullName "$env:RUNNER_TEMP\$($t[1])-setup.exe"
+            Pop-Location
+          }
+          "JT_E2E_APP=$env:LOCALAPPDATA\Programs\jellytunes\JellyTunes.exe" >> $env:GITHUB_ENV
 
       - name: Download Jellyfin
         run: |
@@ -64,8 +73,16 @@ jobs:
           try {
             node tests/e2e/docker/provision.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Provisioning failed' }
-            pnpm exec playwright test --config tests/e2e/playwright.config.ts e1-connection e2-sync --project=jellyfin-12.4
-            if ($LASTEXITCODE -ne 0) { throw 'Specs failed' }
+            $env:PROOF_DIR = "$env:RUNNER_TEMP\proof"
+            foreach ($phase in @('before', 'after')) {
+              $setup = if ($phase -eq 'before') { 'old' } else { 'new' }
+              Start-Process "$env:RUNNER_TEMP\$setup-setup.exe" -ArgumentList '/S' -Wait
+              $asar = "$env:LOCALAPPDATA\Programs\jellytunes\resources\app.asar"
+              Write-Host "[$phase] app.asar $((Get-FileHash $asar).Hash)"
+              $env:PROOF_PHASE = $phase
+              pnpm exec playwright test --config tests/e2e/playwright.config.ts proof-upgrade --project=jellyfin-12.4
+              if ($LASTEXITCODE -ne 0) { throw "Proof failed in phase $phase" }
+            }
           } finally {
             Stop-Process -Id $server.Id -Force
             Get-Content "$env:RUNNER_TEMP\jellyfin.log" -Tail 60
@@ -79,4 +96,5 @@ jobs:
           path: |
             tests/e2e/report
             tests/e2e/.artifacts
+            ${{ runner.temp }}/proof
           retention-days: 7

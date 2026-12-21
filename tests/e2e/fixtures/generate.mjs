@@ -109,6 +109,26 @@ export const TRACKS = [
     track: 2,
     kind: 'sine',
   },
+  {
+    dir: 'Test Artist D/Album Epsilon',
+    file: '01 - Intro.flac',
+    title: 'Intro Epsilon',
+    artist: 'Test Artist D',
+    albumArtist: 'Test Artist D',
+    album: 'Album Epsilon',
+    track: 1,
+    kind: 'sine',
+  },
+  {
+    dir: 'Test Artist D/Album Zeta',
+    file: '01 - Intro.flac',
+    title: 'Intro Zeta',
+    artist: 'Test Artist D',
+    albumArtist: 'Test Artist D',
+    album: 'Album Zeta',
+    track: 1,
+    kind: 'sine',
+  },
 ];
 
 function sourceArgs(track, index) {
