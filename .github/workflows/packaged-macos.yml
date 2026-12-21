@@ -13,8 +13,6 @@ on:
       - 'pnpm-lock.yaml'
       - '.github/workflows/packaged-macos.yml'
   push:
-    # The branch entry is temporary, until the PR.
-    branches: ['ci/packaged-macos']
     tags: ['v*']
   workflow_dispatch:
 
