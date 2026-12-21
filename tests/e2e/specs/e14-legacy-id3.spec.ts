@@ -66,8 +66,17 @@ async function enableLegacyTags(page: Page): Promise<void> {
   await expect(legacy).toHaveAttribute('aria-checked', 'true');
 }
 
-function mp3Files(destDir: string): string[] {
-  return listTree(destDir).filter((file) => file.endsWith('.mp3'));
+/**
+ * The sync writes each file under a `.jtp-*` name and renames it when it is
+ * complete, so the tree is only read after the app says it has finished.
+ */
+async function syncedMp3Files(page: Page, destDir: string): Promise<string[]> {
+  await expect(page.getByRole('heading', { name: /^Sync complete$/i })).toBeVisible({
+    timeout: 180_000,
+  });
+  const files = listTree(destDir);
+  expect(files.filter((file) => file.includes('.jtp-'))).toEqual([]);
+  return files.filter((file) => file.endsWith('.mp3'));
 }
 
 test('E14a: legacy mode converts FLAC sources to ID3v2.3 MP3s', async ({
@@ -91,9 +100,10 @@ test('E14a: legacy mode converts FLAC sources to ID3v2.3 MP3s', async ({
   await page.getByTestId('confirm-sync-button').click();
   await expect(page.getByTestId('sync-preview-modal')).toBeHidden();
 
-  await expect.poll(() => mp3Files(destDir).length, { timeout: 180_000 }).toBe(3);
+  const files = await syncedMp3Files(page, destDir);
+  expect(files).toHaveLength(3);
 
-  for (const relative of mp3Files(destDir)) {
+  for (const relative of files) {
     const info = parseId3(join(destDir, relative));
     expect(info.major, `${relative} is not ID3v2.3`).toBe(3);
     expect(info.frames, `${relative} must not contain the v2.4 TDRC frame`).not.toContain('TDRC');
@@ -122,9 +132,10 @@ test('E14b: legacy mode on copied MP3s stays in sync on a second preview', async
   await page.getByTestId('confirm-sync-button').click();
   await expect(page.getByTestId('sync-preview-modal')).toBeHidden();
 
-  await expect.poll(() => mp3Files(destDir).length, { timeout: 120_000 }).toBe(2);
+  const files = await syncedMp3Files(page, destDir);
+  expect(files).toHaveLength(2);
 
-  for (const relative of mp3Files(destDir)) {
+  for (const relative of files) {
     const info = parseId3(join(destDir, relative));
     expect(info.major, `${relative} is not ID3v2.3`).toBe(3);
     expect(info.hasId3v1).toBe(false);
