@@ -10,8 +10,11 @@ export default defineConfig({
     testTimeout: 15000,
     // Default environment for tests that don't match environmentMatchGlobs
     environment: 'jsdom',
-    // Setup file for jsdom tests (renderer components)
-    setupFiles: [resolve(__dirname, 'src/renderer/src/__tests__/setup.ts')],
+    // Setup files: global electron-log mock, then jsdom setup for renderer components
+    setupFiles: [
+      resolve(__dirname, 'tests/setup-electron-log-mock.ts'),
+      resolve(__dirname, 'src/renderer/src/__tests__/setup.ts'),
+    ],
     include: [
       'src/sync/**/*.test.ts',
       'src/main/**/*.test.ts',
