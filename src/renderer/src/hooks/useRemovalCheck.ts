@@ -3,9 +3,7 @@ import type { RemovedOnServerSummary } from '../../../sync/removal-summary';
 import { logger } from '../utils/logger';
 
 export type RemovalCheck =
-  | { status: 'checking' }
-  | { status: 'done'; found: RemovedOnServerSummary }
-  | null;
+  { status: 'checking' } | { status: 'done'; found: RemovedOnServerSummary } | null;
 
 type FindRemovedOptions = Parameters<typeof window.api.findRemoved>[0];
 

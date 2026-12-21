@@ -93,6 +93,12 @@ jobs:
               Copy-Item tests/e2e/.artifacts "$env:RUNNER_TEMP\artifacts-$script:run" -Recurse -ErrorAction SilentlyContinue
             }
             $script:run = 0
+            # e16: rename on the server, preview, Confirm, a folder gone from the server, user files untouched.
+            $env:JT_E2E_DEST = 'X:\'
+            Run-Specs 'e16-removed-on-server'
+            Remove-Item Env:JT_E2E_DEST
+            # e13 expects a root that holds only its own files.
+            Get-ChildItem X:\ -Force -Exclude 'System Volume Information', '$RECYCLE.BIN' | Remove-Item -Recurse -Force
             # e13: MP3 conversion, playlist, resync copies nothing, user files untouched, no temp files.
             $env:JT_E2E_DEST = 'X:\'
             Run-Specs 'e13-user-files'

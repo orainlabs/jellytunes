@@ -63,7 +63,9 @@ describe('SyncPreviewModal, tracks removed on the server', () => {
   it('lists the files that will be removed', () => {
     show({ removalCheck: found });
     const section = screen.getByTestId('preview-removed-on-server');
-    expect(section.textContent).toContain('Removed on the server');
+    expect(section.textContent).toContain(
+      'Removed on the server, will be deleted from this device',
+    );
     expect(section.textContent).toContain('1 track');
     expect(section.textContent).toContain('01 One.flac');
     expect(section.textContent).not.toContain('02 Two.flac');

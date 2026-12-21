@@ -2933,6 +2933,8 @@ class SyncCoreImpl {
     const { destinationPath } = input;
 
     const found = await this.findRemovedOnServer(input.itemIds, input.itemTypes, destinationPath);
+    // The search asks the server: a cancel during that time deletes nothing.
+    this.cancellation.throwIfCancelled();
     // Where a new copy failed, the old one may be the only one: keep it.
     const folderOf = (serverPath: string): string =>
       path.posix.dirname(toPosixServerPath(serverPath));

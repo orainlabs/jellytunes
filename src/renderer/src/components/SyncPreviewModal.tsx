@@ -48,7 +48,7 @@ function RemovedOnServer({
   return (
     <div data-testid="preview-removed-on-server" className="mb-4 flex flex-col min-h-0">
       <div className="text-body-md text-error font-medium flex justify-between items-baseline">
-        <span>Removed on the server</span>
+        <span>Removed on the server, will be deleted from this device</span>
         <span data-testid="preview-removed-on-server-count">{countTracks(total)}</span>
       </div>
       <div className="max-h-40 overflow-y-auto text-caption text-on_surface_variant">

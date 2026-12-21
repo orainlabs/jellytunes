@@ -94,6 +94,7 @@ const track = (id: string, file: string, parentItemId = 'al1'): TrackInfo => ({
 /** The server as the test changes it between syncs. */
 let server: TrackInfo[] = [];
 let failing = new Set<string>();
+let onGoneCheck: () => void = () => {};
 
 const core = () =>
   createTestSyncCore(config, {
@@ -101,7 +102,10 @@ const core = () =>
       getTracksForItems: async () => ({ tracks: server.map((t) => ({ ...t })), errors: [] }),
       getPlaylistTracks: async () => server.filter((t) => t.parentItemId === 'pl1'),
       getItem: async (id) => ({ id, name: id === 'pl1' ? 'Mix' : 'A', type: 'x' }),
-      isItemGone: async (id) => !server.some((t) => t.id === id),
+      isItemGone: async (id) => {
+        onGoneCheck();
+        return !server.some((t) => t.id === id);
+      },
       downloadItemStream: async (id) => {
         if (failing.has(id)) throw new Error('boom');
         const { Readable } = await import('node:stream');
@@ -146,6 +150,7 @@ const recorded = () =>
 describe('removing what the server no longer has', () => {
   beforeEach(() => {
     failing = new Set();
+    onGoneCheck = () => {};
     server = [track('t1', 'A/one'), track('t2', 'A/two')];
   });
 
@@ -165,6 +170,24 @@ describe('removing what the server no longer has', () => {
     expect(result.tracksRemoved).toBe(1);
     expect([onDevice('A/one'), onDevice('A/uno'), onDevice('A/two')]).toEqual([false, true, true]);
     expect(recorded()).toEqual(['t2', 't9']);
+  });
+
+  it('removes nothing when cancelled while asking the server', async () => {
+    await sync();
+    renameOne();
+    const engine = core();
+    onGoneCheck = () => engine.cancel();
+
+    const result = await engine.sync({
+      itemIds: ['al1'],
+      itemTypes: new Map(ITEMS),
+      destinationPath: dest,
+      options: { coverArtMode: 'off', preserveStructure: true, embedMetadata: false },
+      confirmedRemovals: ['t1'],
+    });
+
+    expect(result.tracksRemoved).toBe(0);
+    expect(onDevice('A/one')).toBe(true);
   });
 
   it('removes nothing that was not confirmed', async () => {

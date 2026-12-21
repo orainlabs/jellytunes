@@ -712,13 +712,9 @@ export function useSync({
         serverUrl: jellyfinConfig.url,
         apiKey: jellyfinConfig.apiKey,
         userId,
-        itemIds: [
-          ...artistIds,
-          ...albumArtistIds,
-          ...albumIds,
-          ...playlistIds,
-          ...genreIds,
-        ].filter(Boolean),
+        itemIds: [...artistIds, ...albumArtistIds, ...albumIds, ...playlistIds, ...genreIds].filter(
+          Boolean,
+        ),
         itemTypes: map,
         destinationPath: syncFolder,
       });
