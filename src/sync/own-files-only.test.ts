@@ -57,6 +57,19 @@ vi.mock('better-sqlite3', async () => {
       const stmt = this.inner.prepare(`PRAGMA ${text}`);
       return text.includes('=') ? [] : stmt.all();
     }
+    transaction(fn: () => unknown) {
+      return () => {
+        this.inner.exec('BEGIN');
+        try {
+          const result = fn();
+          this.inner.exec('COMMIT');
+          return result;
+        } catch (error) {
+          this.inner.exec('ROLLBACK');
+          throw error;
+        }
+      };
+    }
     close() {
       this.inner.close();
     }

@@ -201,9 +201,9 @@ function addDeviceIdentity(database: Database.Database, dbPath: string): void {
   const count = () =>
     (database.prepare('SELECT COUNT(*) AS n FROM devices').get() as { n: number }).n;
   const before = count();
-  const backup = `${dbPath}.bak-${app.getVersion()}`;
-  if (before > 0 && !fs.existsSync(backup)) {
-    database.prepare('VACUUM INTO ?').run(backup);
+  if (before > 0) {
+    const backup = `${dbPath}.bak-${app.getVersion()}`;
+    if (!fs.existsSync(backup)) database.prepare('VACUUM INTO ?').run(backup);
   }
 
   const columns =

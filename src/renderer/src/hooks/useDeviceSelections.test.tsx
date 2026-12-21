@@ -129,6 +129,51 @@ describe('useDeviceSelections', () => {
     });
   });
 
+  describe('removeDevice', () => {
+    it('reads the device again when the same path is activated after removing it', async () => {
+      const { result } = renderHook(() => useDeviceSelections());
+
+      await act(async () => {
+        await result.current.activateDevice('/Volumes/USB', defaultOptions);
+      });
+      act(() => {
+        result.current.removeDevice('/Volumes/USB');
+      });
+      await act(async () => {
+        await result.current.activateDevice('/Volumes/USB', defaultOptions);
+      });
+
+      expect(mockApi.getSyncedItems).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('another device on the same path', () => {
+    it('reads it again instead of showing what the previous one had', async () => {
+      const hasDeviceChanged = vi.fn().mockResolvedValue(false);
+      Object.defineProperty(window, 'api', {
+        value: { ...mockApi, hasDeviceChanged },
+        writable: true,
+      });
+      mockApi.getSyncedItems.mockResolvedValueOnce([
+        { id: 'artist-1', name: 'The Beatles', type: 'artist' as const },
+      ]);
+      const { result } = renderHook(() => useDeviceSelections());
+      await act(async () => {
+        await result.current.activateDevice('/Volumes/USB', defaultOptions);
+      });
+      expect(result.current.selectedTracks.has('artist-1')).toBe(true);
+
+      hasDeviceChanged.mockResolvedValue(true);
+      mockApi.getSyncedItems.mockResolvedValue([]);
+      await act(async () => {
+        await result.current.activateDevice('/Volumes/USB', defaultOptions);
+      });
+
+      expect(result.current.selectedTracks.has('artist-1')).toBe(false);
+      expect(mockRegistry.invalidateDevice).toHaveBeenCalledWith('/Volumes/USB');
+    });
+  });
+
   describe('toggleItem', () => {
     it('selects an item correctly', async () => {
       mockApi.getSyncedItems.mockResolvedValue([]);

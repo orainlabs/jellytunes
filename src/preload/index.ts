@@ -237,6 +237,8 @@ const api = {
     }>
   > => ipcRenderer.invoke('sync:getHistory'),
 
+  hasDeviceChanged: (destinationPath: string): Promise<boolean> =>
+    ipcRenderer.invoke('device:hasChanged', destinationPath),
   getSyncedItems: (
     mountPoint: string,
   ): Promise<

@@ -177,7 +177,12 @@ import {
   removeSyncedTracks,
   clearDestinationRecords,
   getSyncedTracksForDevice,
+  bindDevice,
+  isKnownDevice,
+  getUnclaimedRecords,
+  claimDevice,
 } from './database';
+import { createDeviceIdentity } from './device-identity';
 
 // Import preferences
 import { getPreferences, setPreferences } from './preferences';
@@ -923,6 +928,22 @@ ipcMain.handle('device:getFilesystem', async (_event, devicePath: string) => {
     return 'unknown';
   }
 });
+const deviceIdentity = createDeviceIdentity({
+  bindDevice,
+  isKnownDevice,
+  getUnclaimedRecords,
+  claimDevice,
+});
+
+ipcMain.handle('device:hasChanged', async (_event, destinationPath: string) => {
+  try {
+    return await deviceIdentity.changed(destinationPath);
+  } catch (error) {
+    logSyncError(log, 'device:hasChanged error', error);
+    return false;
+  }
+});
+
 ipcMain.handle('sync:start', async (_event, options) => {
   try {
     // ORAIN-0740 cycle 2 (HIGH): scrub the renderer's destination path before
@@ -957,6 +978,7 @@ ipcMain.handle('sync:start', async (_event, options) => {
 
 // New sync:start2 handler - uses SyncCore for proper path resolution
 ipcMain.handle('sync:start2', async (_event, options) => {
+  let endWrite: (() => void) | undefined;
   try {
     const {
       serverUrl,
@@ -1001,9 +1023,12 @@ ipcMain.handle('sync:start2', async (_event, options) => {
         tracksCopied: 0,
       };
     }
+    // Before creating anything: the device may have been swapped since the preview
+    await deviceIdentity.check(destinationPath);
     if (!fs.existsSync(destinationPath)) {
       fs.mkdirSync(destinationPath, { recursive: true });
     }
+    endWrite = await deviceIdentity.beginWrite(destinationPath);
 
     // Create SyncCore instance with proper configuration
     const syncCore = createSyncCore(
@@ -1139,6 +1164,8 @@ ipcMain.handle('sync:start2', async (_event, options) => {
       ],
       tracksCopied: 0,
     };
+  } finally {
+    endWrite?.();
   }
 });
 
@@ -1173,6 +1200,7 @@ ipcMain.handle(
         options: diffOptions,
       } = options;
       const normalizedUrl = serverUrl.replace(/\/$/, '');
+      await deviceIdentity.identify(destinationPath, { shown: true });
 
       // AC-4: Pre-load tracks from cache for all itemIds
       const preloadedTracks = new Map<string, TrackInfo[]>();
@@ -1371,8 +1399,9 @@ ipcMain.handle('ffmpeg:isAvailable', async () => {
 
 // ─── TrackRegistry IPCs ───────────────────────────────────────────────────────
 // Get synced tracks for a device from DB (used by useTrackRegistry)
-ipcMain.handle('sync:getSyncedTracks', (_event, mountPoint: string) => {
+ipcMain.handle('sync:getSyncedTracks', async (_event, mountPoint: string) => {
   try {
+    await deviceIdentity.identify(mountPoint);
     return getSyncedTracksForDevice(mountPoint);
   } catch (error) {
     logSyncError(log, 'sync:getSyncedTracks error', error);
@@ -1529,16 +1558,18 @@ ipcMain.handle(
 );
 
 // ─── Sync history (SQLite) ─────────────────────────────────────────────────
-ipcMain.handle('sync:getDeviceInfo', (_event, mountPoint: string) => {
+ipcMain.handle('sync:getDeviceInfo', async (_event, mountPoint: string) => {
   try {
+    await deviceIdentity.identify(mountPoint);
     return getDeviceSyncInfo(mountPoint);
   } catch (error) {
     logSyncError(log, 'getDeviceInfo error', error);
     return null;
   }
 });
-ipcMain.handle('device:getSettings', (_event, mountPoint: string) => {
+ipcMain.handle('device:getSettings', async (_event, mountPoint: string) => {
   try {
+    await deviceIdentity.identify(mountPoint);
     return getDeviceSettings(mountPoint);
   } catch (error) {
     logSyncError(log, 'getDeviceSettings error', error);
@@ -1547,8 +1578,9 @@ ipcMain.handle('device:getSettings', (_event, mountPoint: string) => {
 });
 ipcMain.handle(
   'device:saveSettings',
-  (_event, mountPoint: string, patch: Partial<DeviceSettings>) => {
+  async (_event, mountPoint: string, patch: Partial<DeviceSettings>) => {
     try {
+      await deviceIdentity.identify(mountPoint);
       saveDeviceSettings(mountPoint, patch);
       return true;
     } catch (error) {
@@ -1565,8 +1597,9 @@ ipcMain.handle('sync:getHistory', () => {
     return [];
   }
 });
-ipcMain.handle('sync:getSyncedItems', (_event, mountPoint: string) => {
+ipcMain.handle('sync:getSyncedItems', async (_event, mountPoint: string) => {
   try {
+    await deviceIdentity.identify(mountPoint, { shown: true });
     return getSyncedItems(mountPoint);
   } catch (error) {
     logSyncError(log, 'getSyncedItems error', error);
@@ -1588,9 +1621,11 @@ ipcMain.handle(
       destinationPath: string;
     },
   ) => {
+    let endWrite: (() => void) | undefined;
     try {
       const { serverUrl, apiKey, userId, itemIds, itemTypes, destinationPath } = options;
       log.info(`Removing ${itemIds.length} items from ${destinationPath}`);
+      endWrite = await deviceIdentity.beginWrite(destinationPath);
       const core = createSyncCore(
         { serverUrl: serverUrl.replace(/\/$/, ''), apiKey, userId },
         {
@@ -1622,6 +1657,8 @@ ipcMain.handle(
     } catch (error) {
       logSyncError(log, 'removeItems error', error);
       return { removed: 0, errors: [error instanceof Error ? error.message : String(error)] };
+    } finally {
+      endWrite?.();
     }
   },
 );
@@ -1639,6 +1676,7 @@ ipcMain.handle(
     },
   ) => {
     const { serverUrl, apiKey, userId, destinationPath } = options;
+    let endWrite: (() => void) | undefined;
     try {
       const core = createSyncCore(
         { serverUrl: serverUrl.replace(/\/$/, ''), apiKey, userId },
@@ -1653,6 +1691,8 @@ ipcMain.handle(
           },
         },
       );
+      await deviceIdentity.check(destinationPath);
+      await deviceIdentity.identify(destinationPath);
       const syncedItems = getSyncedItems(destinationPath);
       if (syncedItems.length === 0) {
         clearDestinationRecords(destinationPath);
@@ -1663,6 +1703,10 @@ ipcMain.handle(
         string,
         'artist' | 'album' | 'playlist' | 'albumArtist'
       >;
+      // A destination that is gone can still be cleared: there is nothing to mark
+      if (fs.existsSync(destinationPath)) {
+        endWrite = await deviceIdentity.beginWrite(destinationPath);
+      }
       const result = await core.removeItems(allIds, itemTypesMap, destinationPath);
       log.info(`clearDestination: removed ${result.removed} files, ${result.errors.length} errors`);
       if (result.errors.length === 0) {
@@ -1674,6 +1718,8 @@ ipcMain.handle(
     } catch (error) {
       logSyncError(log, 'clearDestination error', error);
       return { deleted: 0, errors: [error instanceof Error ? error.message : String(error)] };
+    } finally {
+      endWrite?.();
     }
   },
 );

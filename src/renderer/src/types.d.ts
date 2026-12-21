@@ -188,6 +188,7 @@ interface Api {
       status: string;
     }>
   >;
+  hasDeviceChanged: (destinationPath: string) => Promise<boolean>;
   getSyncedItems: (mountPoint: string) => Promise<
     Array<{
       id: string;
