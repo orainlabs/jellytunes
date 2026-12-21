@@ -10,6 +10,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
 const userData = vi.hoisted(() => ({ path: '' }));
+// Windows cannot delete a database file that is still open
+const openDatabases = vi.hoisted(() => [] as { close: () => void }[]);
 
 vi.mock('electron', () => ({ app: { getPath: () => userData.path } }));
 
@@ -20,6 +22,7 @@ vi.mock('better-sqlite3', () => {
       private db: InstanceType<typeof sqlite.DatabaseSync>;
       constructor(file: string) {
         this.db = new sqlite.DatabaseSync(file);
+        openDatabases.push(this.db);
       }
       exec(sql: string) {
         this.db.exec(sql);
@@ -65,6 +68,7 @@ beforeEach(() => {
   userData.path = mkdtempSync(path.join(os.tmpdir(), 'jt-settings-'));
 });
 afterEach(() => {
+  for (const database of openDatabases.splice(0)) database.close();
   rmSync(userData.path, { recursive: true, force: true });
 });
 
