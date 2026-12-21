@@ -692,6 +692,7 @@ function createWindow(): void {
     log,
   });
   mainWindow.webContents.on('did-finish-load', async () => {
+    log.info('TRACE did-finish-load');
     // ORAIN-0591: pass IS_SNAP so the watcher can skip the `usb-detection`
     // native addon (which needs the `hardware-observe` plug) under snap and
     // fall back to polling only.
@@ -1762,7 +1763,10 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
+app.on('will-quit', () => log.info('TRACE will-quit'));
+app.on('quit', () => log.info('TRACE quit'));
 app.on('before-quit', () => {
+  log.info('TRACE before-quit');
   stopDeviceWatcher();
   // ORAIN-0761 AC2: reap the persistent PowerShell process on app exit so
   // we don't leak a powershell.exe after the app shuts down. No-op on

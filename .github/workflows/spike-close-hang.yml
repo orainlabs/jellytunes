@@ -1,0 +1,26 @@
+name: Spike close hang
+on:
+  push:
+    branches: ['spike/e2e-close-hang']
+permissions:
+  contents: read
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        n: [1, 2]
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093
+        with:
+          version: 10
+      - uses: actions/setup-node@0355742c943ddb13ca8a6b700f824231caa91e75
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev xvfb gdb
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: xvfb-run -a node spike/close-loop.mjs
