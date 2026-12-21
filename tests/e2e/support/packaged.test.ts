@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { updateCheckDisabled } from '../../../src/main/update-checker';
 import { destination, launchOptions } from './app';
 import { deviceSelector, listTree } from './actions';
 
@@ -19,6 +20,29 @@ describe('launchOptions', () => {
 
     expect(options.executablePath).toBe('C:\\Apps\\JellyTunes.exe');
     expect(options.args).toEqual(['--user-data-dir=/tmp/data']);
+  });
+});
+
+describe('update check in automated runs', () => {
+  const packaged = { JT_E2E_APP: '/Applications/JellyTunes.app/Contents/MacOS/JellyTunes' };
+
+  it('is off for an installed app started by the harness, so the run is not counted', () => {
+    const { env } = launchOptions('/tmp/data', packaged);
+
+    expect(updateCheckDisabled(env)).toBe(true);
+  });
+
+  it('stays on for an installed app a person starts', () => {
+    expect(updateCheckDisabled({})).toBe(false);
+  });
+
+  it('is what the main process asks before it sends anything', () => {
+    const main = readFileSync(join(__dirname, '..', '..', '..', 'src', 'main', 'index.ts'), 'utf8');
+    const check = main.slice(main.indexOf('async function performUpdateCheck'));
+    const gate = check.indexOf('updateCheckDisabled(process.env)');
+
+    expect(gate).toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(check.indexOf('createUpdateChecker('));
   });
 });
 

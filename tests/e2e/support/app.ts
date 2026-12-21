@@ -8,6 +8,7 @@ import {
   type Page,
 } from '@playwright/test';
 import { assertServerMajor, readServerConfig, type ServerConfig } from './server';
+import { NO_UPDATE_CHECK_ENV } from '../../../src/main/update-checker';
 
 /**
  * How to start the app: the built `dist/` by default, or the installed
@@ -23,7 +24,8 @@ export function launchOptions(userDataDir: string, env: NodeJS.ProcessEnv = proc
       // GitHub's Linux runners cannot set up Chromium's SUID sandbox.
       ...(process.platform === 'linux' && env.CI ? ['--no-sandbox'] : []),
     ],
-    env: { ...env, NODE_ENV: 'test' },
+    // An installed app would ping the update server and be counted as a user.
+    env: { ...env, NODE_ENV: 'test', [NO_UPDATE_CHECK_ENV]: '1' },
   };
 }
 
