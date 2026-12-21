@@ -10,6 +10,7 @@ import type {
   Bitrate,
   SyncProgressInfo,
   PreviewData,
+  TrackStatusByItem,
   ItemPreview,
   CoverArtMode,
   LyricsMode,
@@ -27,6 +28,8 @@ interface UseSyncOptions {
   previouslySyncedItems: Set<string>;
   syncedItemsInfo: SyncedItemInfo[];
   outOfSyncItems: Set<string>;
+  /** Per-track result of the comparison, for the items on the device. */
+  trackStatus?: TrackStatusByItem;
   artists: Artist[];
   albumArtists: AlbumArtist[];
   albums: Album[];
@@ -53,6 +56,7 @@ export function useSync({
   previouslySyncedItems,
   syncedItemsInfo,
   outOfSyncItems,
+  trackStatus,
   artists,
   albumArtists,
   albums,
@@ -430,8 +434,14 @@ export function useSync({
     // two categories (e.g. an album already-synced AND its parent artist,
     // still "new") counts once and lands in exactly one category.
     const allItemIds = [...selectedTracks];
+    // An item that was compared with the device lists its tracks from that
+    // comparison: it has the ones with no record and not the removed ones.
+    const trackIdsOf = (itemId: string): string[] => {
+      const compared = trackStatus?.get(itemId);
+      return compared ? [...compared.keys()] : registry.getItemTrackIds(itemId);
+    };
     const flatClaims = allItemIds.flatMap((itemId) =>
-      registry.getItemTrackIds(itemId).map((tid) => ({ itemId, tid })),
+      trackIdsOf(itemId).map((tid) => ({ itemId, tid })),
     );
     const dedupedClaims = deduplicateByKey(flatClaims, (c) => c.tid);
 
@@ -454,7 +464,7 @@ export function useSync({
       owned.add(tid);
     }
     for (const itemId of allItemIds) {
-      if (registry.getItemTrackIds(itemId).length > 0 && !itemTrackMap.has(itemId)) {
+      if (trackIdsOf(itemId).length > 0 && !itemTrackMap.has(itemId)) {
         itemTrackMap.set(itemId, new Set<string>());
       }
     }
@@ -470,7 +480,11 @@ export function useSync({
     const updatedTrackIdsSet = new Set<string>();
     const alreadySyncedTrackIdsSet = new Set<string>();
     for (const [tid, ownerItemId] of trackIdOwnerItem) {
-      if (outOfSyncItems.has(ownerItemId)) updatedTrackIdsSet.add(tid);
+      const status = trackStatus?.get(ownerItemId)?.get(tid);
+      if (status === 'new') newTrackIdsSet.add(tid);
+      else if (status === 'updated') updatedTrackIdsSet.add(tid);
+      else if (status === 'unchanged') alreadySyncedTrackIdsSet.add(tid);
+      else if (outOfSyncItems.has(ownerItemId)) updatedTrackIdsSet.add(tid);
       else if (syncedIds.has(ownerItemId)) alreadySyncedTrackIdsSet.add(tid);
       else newTrackIdsSet.add(tid);
     }
@@ -535,9 +549,19 @@ export function useSync({
         hasLoadedTracks ? undefined : tickCoveredItemIds,
       ).total ?? 0;
 
-    const newTracksBytes = sizeCall(newItemSet, newTrackIdsSet);
-    const updatedTracksBytes = sizeCall(updatedItemSet, updatedTrackIdsSet);
-    const alreadySyncedBytes = sizeCall(alreadySyncedItemSet, alreadySyncedTrackIdsSet);
+    // With a per-track comparison one item can have tracks in several
+    // categories, so sizes and durations are added up track by track.
+    const byTrack = (trackStatus?.size ?? 0) > 0 && hasLoadedTracks;
+    const bytesOf = (items: Set<string>, tracks: Set<string>): number =>
+      byTrack
+        ? registry.calculateTrackBytes(tracks, syncFolder, convertToMp3, bitrate)
+        : sizeCall(items, tracks);
+    const durationOf = (items: Set<string>, tracks: Set<string>): number =>
+      byTrack ? registry.calculateTrackDuration(tracks) : registry.calculateDuration(items);
+
+    const newTracksBytes = bytesOf(newItemSet, newTrackIdsSet);
+    const updatedTracksBytes = bytesOf(updatedItemSet, updatedTrackIdsSet);
+    const alreadySyncedBytes = bytesOf(alreadySyncedItemSet, alreadySyncedTrackIdsSet);
     const willRemoveBytes = registry.countRemoveBytes(toDeleteIds, syncFolder);
 
     const getItemName = (id: string): string =>
@@ -549,6 +573,8 @@ export function useSync({
       id;
 
     const getItemTrackCount = (id: string): number => {
+      const compared = trackStatus?.get(id);
+      if (compared) return compared.size;
       // 1. Registry (tracks fetched from Jellyfin via background fetch)
       const fromRegistry = registry.getItemTrackIds(id).length;
       if (fromRegistry > 0) return fromRegistry;
@@ -588,18 +614,15 @@ export function useSync({
     // Prefer itemTrackMap (deduplication-aware) when available; fall back to
     // getItemTrackCount (ChildCount / registry) for items not yet fetched
     // (e.g. brand-new items when convertToMp3=true skips background fetch).
-    const newTracksCount = newItemIds.reduce(
-      (sum, id) => sum + (itemTrackMap.get(id)?.size ?? getItemTrackCount(id)),
-      0,
-    );
-    const updatedTracksCount = updatedItemIds.reduce(
-      (sum, id) => sum + (itemTrackMap.get(id)?.size ?? getItemTrackCount(id)),
-      0,
-    );
-    const alreadySyncedTracksCount = alreadySyncedItemIds.reduce(
-      (sum, id) => sum + (itemTrackMap.get(id)?.size ?? getItemTrackCount(id)),
-      0,
-    );
+    // Items with no track list yet count by their library figures.
+    const countOf = (tracks: Set<string>, ids: string[]): number =>
+      ids.reduce(
+        (sum, id) => sum + (itemTrackMap.has(id) ? 0 : getItemTrackCount(id)),
+        tracks.size,
+      );
+    const newTracksCount = countOf(newTrackIdsSet, newItemIds);
+    const updatedTracksCount = countOf(updatedTrackIdsSet, updatedItemIds);
+    const alreadySyncedTracksCount = countOf(alreadySyncedTrackIdsSet, alreadySyncedItemIds);
     const willRemoveCount = toDeleteIds.reduce(
       (sum, id) => sum + (itemTrackMap.get(id)?.size ?? getItemTrackCount(id)),
       0,
@@ -646,13 +669,13 @@ export function useSync({
       formatBreakdown: {},
       newTracksCount,
       newTracksBytes,
-      newTracksDurationSeconds: registry.calculateDuration(newItemSet),
+      newTracksDurationSeconds: durationOf(newItemSet, newTrackIdsSet),
       updatedTracksCount,
       updatedTracksBytes,
-      updatedTracksDurationSeconds: registry.calculateDuration(updatedItemSet),
+      updatedTracksDurationSeconds: durationOf(updatedItemSet, updatedTrackIdsSet),
       alreadySyncedCount: alreadySyncedTracksCount,
       alreadySyncedBytes,
-      alreadySyncedDurationSeconds: registry.calculateDuration(alreadySyncedItemSet),
+      alreadySyncedDurationSeconds: durationOf(alreadySyncedItemSet, alreadySyncedTrackIdsSet),
       willRemoveCount,
       willRemoveBytes,
       willRemoveDurationSeconds: registry.calculateDuration(new Set(toDeleteIds)),

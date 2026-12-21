@@ -329,6 +329,41 @@ export function createTrackRegistry() {
     }
   };
 
+  /** Bytes these tracks take on the device: the recorded size, else the server's. */
+  const calculateTrackBytes = (
+    trackIds: Iterable<string>,
+    devicePath: string,
+    convertToMp3: boolean,
+    bitrate?: string,
+  ): number => {
+    const syncedTracks = state.deviceSyncedTracks.get(devicePath);
+    let total = 0;
+    for (const trackId of trackIds) {
+      const synced = syncedTracks?.get(trackId);
+      const info = state.trackMap.get(trackId);
+
+      if (synced) {
+        // Already synced - estimate if converting to MP3
+        total += convertToMp3
+          ? estimateMp3Size(synced.fileSize, info?.bitrate, bitrate, info?.format)
+          : synced.fileSize;
+      } else if (info?.size) {
+        // Not synced yet - use server size
+        total += convertToMp3
+          ? estimateMp3Size(info.size, info.bitrate, bitrate, info?.format)
+          : info.size;
+      }
+    }
+    return total;
+  };
+
+  /** Seconds of these tracks, for the ones fetched from the server. */
+  const calculateTrackDuration = (trackIds: Iterable<string>): number => {
+    let seconds = 0;
+    for (const trackId of trackIds) seconds += state.trackMap.get(trackId)?.durationSeconds ?? 0;
+    return seconds;
+  };
+
   /**
    * Calculate total size for selected items on a device.
    * Uses tick-based estimation for uncached items (immediate, no HTTP calls).
@@ -354,7 +389,6 @@ export function createTrackRegistry() {
     const syncedTracks = state.deviceSyncedTracks.get(devicePath);
     if (!syncedTracks) return { total: null, isTickEstimate: false };
 
-    let total = 0;
     let usedTicks = false;
     // ORAIN-0755 AC3: dedup loaded tracks across the whole selection via the
     // shared pure module (first-occurrence-wins). Per-item dedup is not
@@ -367,24 +401,12 @@ export function createTrackRegistry() {
         for (const tid of trackIds) flatTrackIds.push(tid);
       }
     }
-    const uniqueTrackIds = deduplicateByKey(flatTrackIds, (id) => id);
-
-    for (const trackId of uniqueTrackIds) {
-      const synced = syncedTracks.get(trackId);
-      const info = state.trackMap.get(trackId);
-
-      if (synced) {
-        // Already synced - estimate if converting to MP3
-        total += convertToMp3
-          ? estimateMp3Size(synced.fileSize, info?.bitrate, bitrate, info?.format)
-          : synced.fileSize;
-      } else if (info?.size) {
-        // Not synced yet - use server size
-        total += convertToMp3
-          ? estimateMp3Size(info.size, info.bitrate, bitrate, info?.format)
-          : info.size;
-      }
-    }
+    let total = calculateTrackBytes(
+      deduplicateByKey(flatTrackIds, (id) => id),
+      devicePath,
+      convertToMp3,
+      bitrate,
+    );
 
     for (const itemId of selectedItems) {
       if (!state.itemTracks.has(itemId)) {
@@ -630,6 +652,8 @@ export function createTrackRegistry() {
     getItemType,
     hasFlacOrM4a,
     calculateDuration,
+    calculateTrackBytes,
+    calculateTrackDuration,
   };
 }
 

@@ -3002,6 +3002,52 @@ describe('Server Root Path - Original Path Usage', () => {
     });
   });
 
+  describe('analyzeDiff with overlapping items', () => {
+    it('does not report as new a track recorded under another item', async () => {
+      // A track has one record per device, under the first item that synced it.
+      const record = {
+        trackId: 'track-1',
+        itemId: 'album-1',
+        destinationPath: '/mnt/usb/Artist/Album/track1.mp3',
+        fileSize: 5000000,
+        metadataHash: 'abc',
+        coverArtMode: 'embed',
+        encodedBitrate: '192k',
+        serverPath: '/music/Artist/Album/track1.mp3',
+        serverRootPath: '/music/',
+      };
+      vi.mocked(getSyncedTracksForDevice).mockReturnValue([record] as any);
+      mockGetSyncedTracksForItem.mockReturnValue([]);
+
+      const deps = createMockDeps({
+        api: createMockApiClient({
+          getTracksForItems: async () => ({
+            tracks: [
+              {
+                id: 'track-1',
+                name: 'Track 1',
+                path: '/music/Artist/Album/track1.mp3',
+                format: 'mp3',
+                parentItemId: 'playlist-1',
+              },
+            ],
+            errors: [],
+          }),
+        }),
+      });
+      const core = createTestSyncCore({ ...validConfig, serverRootPath: '/music/' }, deps);
+
+      const result = await core.analyzeDiff(
+        ['playlist-1'],
+        new Map([['playlist-1', 'playlist' as ItemType]]),
+        '/mnt/usb',
+        { coverArtMode: 'embed', bitrate: '192k', convertToMp3: false },
+      );
+
+      expect(result.items[0].summary.new).toBe(0);
+    });
+  });
+
   // ---------------------------------------------------------------------------
   // analyzeDiff: H2 — itemErrors on API failure
   // ---------------------------------------------------------------------------
