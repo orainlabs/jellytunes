@@ -14,7 +14,7 @@ import type { FetchFailure } from '../sync/types';
 // device/deviceId) so call sites in `main/index.ts` don't repeat themselves.
 import { createMainApiClient } from './api-client';
 import { detectSnapEnv, type SnapEnv } from './snap-env';
-import { createUpdateChecker, type UpdateCheckResult } from './update-checker';
+import { createUpdateChecker, type UpdateCheckResult, updateCheckDisabled } from './update-checker';
 import { createSecureStorageProvider, type StorageProvider } from './secure-storage';
 import { createStorageGate } from './storage-gate';
 import {
@@ -1664,8 +1664,8 @@ let updateChecker: ((force?: boolean) => Promise<UpdateCheckResult>) | null = nu
 async function performUpdateCheck(force = false): Promise<UpdateCheckResult> {
   // Skip update checks in development builds (VITE_DEV_BUILD or unpackaged) to avoid contaminating stats
   const isDevBuild = !app.isPackaged || process.env.VITE_DEV_BUILD === 'true';
-  if (isDevBuild) {
-    log.info('Update check skipped in development mode');
+  if (isDevBuild || updateCheckDisabled(process.env)) {
+    log.info('Update check skipped (development or automated run)');
     return {
       updateAvailable: false,
       latestVersion: app.getVersion(),

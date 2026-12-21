@@ -45,6 +45,16 @@ export function buildUpdateCheckResult(
   };
 }
 
+/**
+ * Automated runs that start an installed app set this, so they are not counted
+ * in the usage statistics: the update check is what gets counted.
+ */
+export const NO_UPDATE_CHECK_ENV = 'JELLYTUNES_NO_UPDATE_CHECK';
+
+export function updateCheckDisabled(env: NodeJS.ProcessEnv): boolean {
+  return env[NO_UPDATE_CHECK_ENV] === '1';
+}
+
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface UpdateCheckerDeps {

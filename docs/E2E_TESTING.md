@@ -324,6 +324,11 @@ The test suite's globalSetup hook explicitly fails (with an actionable error mes
 
 ## Where It Runs
 
+An installed app checks for updates at start, and that request is counted in the
+usage statistics. Anything automated that starts one (a test, a script, a manual
+check in a virtual machine) sets `JELLYTUNES_NO_UPDATE_CHECK=1`. The harness does
+it for every launch.
+
 - **Locally**: needs Docker; see Quick Start above.
 - **CI** (`.github/workflows/e2e.yml`, Linux, under xvfb): Jellyfin 12.4 on every pull request that touches `src/` or `tests/e2e/`; 12.4 and 10.11.11 on a `v*` tag or a manual run. It is advisory (not part of the required `pr-gate` check) until it has run about ten times without a false failure.
 
