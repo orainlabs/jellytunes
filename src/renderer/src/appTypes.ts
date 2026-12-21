@@ -141,6 +141,11 @@ export interface ItemPreview {
   durationSeconds: number;
 }
 
+/** What the next sync does with a track of an item that is on the device. */
+export type TrackStatus = 'new' | 'updated' | 'unchanged';
+/** itemId → trackId → status, from the comparison with the device. */
+export type TrackStatusByItem = Map<string, Map<string, TrackStatus>>;
+
 export interface PreviewData {
   trackCount: number;
   totalBytes: number;

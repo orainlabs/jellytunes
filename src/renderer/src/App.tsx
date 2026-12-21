@@ -158,6 +158,7 @@ function AppConnected({
     previouslySyncedItems: deviceSelections.previouslySyncedItems,
     syncedItemsInfo: deviceSelections.syncedItemsInfo,
     outOfSyncItems: deviceSelections.outOfSyncItems,
+    trackStatus: deviceSelections.trackStatus,
     artists: extArtists,
     albumArtists: extAlbumArtists,
     albums: extAlbums,

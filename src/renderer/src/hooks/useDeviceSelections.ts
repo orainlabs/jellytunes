@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useMemo, useReducer } from 'react';
 import { getTrackRegistry } from './useTrackRegistry';
 import { logger } from '@/utils/logger';
+import type { TrackStatus, TrackStatusByItem } from '../appTypes';
 
 /** Threshold to prevent HTTP flood when selecting large numbers of items.
  *  Selecting >50 uncached items skips the batch fetch and relies on tick-based estimation.
@@ -34,6 +35,7 @@ interface DeviceState {
   syncedItems: Set<string>;
   syncedItemsInfo: SyncedItemInfo[];
   outOfSyncItems: Set<string>;
+  trackStatus: TrackStatusByItem;
   syncedMusicBytes: number | null;
   isActivatingDevice: boolean;
 }
@@ -45,6 +47,7 @@ const EMPTY: DeviceState = {
   syncedItems: new Set(),
   syncedItemsInfo: [],
   outOfSyncItems: new Set(),
+  trackStatus: new Map(),
   syncedMusicBytes: null,
   isActivatingDevice: false,
 };
@@ -79,6 +82,51 @@ function buildActivationKey(
   if (!options) return null;
   const sortedIds = [...options.itemIds].sort().join(',');
   return `${path}:${sortedIds}:${options.convertToMp3}:${options.bitrate}:${options.coverArtMode ?? 'embed'}`;
+}
+
+interface DiffCounts {
+  metadataChanged: number;
+  pathChanged: number;
+}
+
+interface DiffResult {
+  success: boolean;
+  items: Array<{
+    itemId: string;
+    changes?: Array<{ trackId: string; changeType: string }>;
+    summary: DiffCounts & { new?: number };
+    subItems?: Array<{ itemId: string; summary: DiffCounts & { newTracks: number } }>;
+  }>;
+}
+
+/** Which items are out of sync, and what happens to each of their tracks. */
+function readDiff(result: DiffResult): {
+  outOfSync: Set<string>;
+  trackStatus: TrackStatusByItem;
+} {
+  const outOfSync = new Set<string>();
+  const trackStatus: TrackStatusByItem = new Map();
+  for (const item of result.items) {
+    const { summary } = item;
+    if ((summary.new ?? 0) + summary.metadataChanged + summary.pathChanged > 0) {
+      outOfSync.add(item.itemId);
+    }
+    for (const sub of item.subItems ?? []) {
+      const { newTracks, metadataChanged, pathChanged } = sub.summary;
+      if (newTracks + metadataChanged + pathChanged > 0) outOfSync.add(sub.itemId);
+    }
+    const tracks = new Map<string, TrackStatus>();
+    for (const { trackId, changeType } of item.changes ?? []) {
+      // A track the server no longer lists is not part of what gets synced.
+      if (changeType === 'removed') continue;
+      tracks.set(
+        trackId,
+        changeType === 'new' || changeType === 'unchanged' ? changeType : 'updated',
+      );
+    }
+    if (tracks.size > 0) trackStatus.set(item.itemId, tracks);
+  }
+  return { outOfSync, trackStatus };
 }
 
 export function useDeviceSelections() {
@@ -216,6 +264,7 @@ export function useDeviceSelections() {
           syncedItems: new Set(),
           syncedItemsInfo: [],
           outOfSyncItems: new Set(),
+          trackStatus: new Map(),
           syncedMusicBytes: null,
           isActivatingDevice: true,
         });
@@ -253,18 +302,21 @@ export function useDeviceSelections() {
       const items = await window.api.getSyncedItems(path);
       const syncedIds = new Set(items.map((i: { id: string }) => i.id));
 
-      // Only call analyzeDiff for items already on device (Bug A fix).
-      // In fresh install syncedIds is empty → 0 Jellyfin calls.
-      const idsToAnalyze = options?.itemIds.filter((id) => syncedIds.has(id)) ?? [];
+      // Compare what the device holds, whatever is selected: on the first visit
+      // nothing is selected yet. A fresh install has no items and asks nothing.
+      const idsToAnalyze = [...syncedIds];
+      const syncedTypes = Object.fromEntries(
+        items.map((i: SyncedItemInfo) => [i.id, i.type]),
+      ) as Record<string, SyncedItemInfo['type']>;
 
-      const outOfSyncResult = await (idsToAnalyze.length > 0 && options
+      const diff = await (idsToAnalyze.length > 0 && options
         ? window.api
             .analyzeDiff({
               serverUrl: options.serverUrl,
               apiKey: options.apiKey,
               userId: options.userId,
               itemIds: idsToAnalyze,
-              itemTypes: options.itemTypes,
+              itemTypes: { ...options.itemTypes, ...syncedTypes },
               destinationPath: path,
               options: {
                 convertToMp3: options.convertToMp3,
@@ -272,44 +324,12 @@ export function useDeviceSelections() {
                 coverArtMode: options.coverArtMode ?? 'embed',
               },
             })
-            .then(
-              (result: {
-                success: boolean;
-                items: Array<{
-                  itemId: string;
-                  summary: { metadataChanged: number; pathChanged: number };
-                  subItems?: Array<{
-                    itemId: string;
-                    summary: { newTracks: number; metadataChanged: number; pathChanged: number };
-                  }>;
-                }>;
-              }) => {
-                if (!result.success) return null;
-                const outOfSyncIds = new Set<string>();
-                for (const item of result.items) {
-                  if (item.summary.metadataChanged > 0 || item.summary.pathChanged > 0) {
-                    outOfSyncIds.add(item.itemId);
-                  }
-                  if (item.subItems) {
-                    for (const sub of item.subItems) {
-                      if (
-                        sub.summary.metadataChanged > 0 ||
-                        sub.summary.pathChanged > 0 ||
-                        sub.summary.newTracks > 0
-                      ) {
-                        outOfSyncIds.add(sub.itemId);
-                      }
-                    }
-                  }
-                }
-                return outOfSyncIds;
-              },
-            )
+            .then((result: DiffResult) => (result.success ? readDiff(result) : null))
             .catch(() => null)
         : Promise.resolve(null));
 
       const syncedSet = new Set(items.map((i: { id: string }) => i.id));
-      const resolvedOutOfSync = outOfSyncResult ?? new Set<string>();
+      const resolvedOutOfSync = diff?.outOfSync ?? new Set<string>();
       setDeviceStates((prev) => {
         const existing = prev.get(path);
         // Only init selectedArtists/selectedAlbumArtists if this is the first load
@@ -377,6 +397,7 @@ export function useDeviceSelections() {
           syncedItems: syncedSet,
           syncedItemsInfo: items,
           outOfSyncItems: resolvedOutOfSync,
+          trackStatus: diff?.trackStatus ?? new Map(),
           syncedMusicBytes: existing?.syncedMusicBytes ?? null,
           isActivatingDevice: false,
         });
@@ -385,42 +406,26 @@ export function useDeviceSelections() {
       // Recompute syncedMusicBytes after activation (re-activation may have new tracks)
       scheduleSyncedMusicRecalc(path);
 
-      // Launch background batch fetch for uncached items when convertToMp3=false.
-      // When convertToMp3=true, estimation is always tick-based (no fetch needed).
-      // Estimation is already showing ~X GB from ticks immediately.
-      if (options && !options.convertToMp3) {
-        // Synced genres and playlists: always fetch from Jellyfin regardless of the uncached
-        // threshold and regardless of whether they're currently loaded in the library UI.
-        // (The user may not have navigated to that tab or paginated to that section yet.)
-        //
-        // loadDeviceSyncedTracks sets itemTracks from DB (hasItemTracks = true), so these
-        // items would normally be excluded from uncachedIds. But the DB has no durationSeconds
-        // column — calculateDuration returns 0 without trackMap entries populated by Jellyfin.
-        //
-        // We register types from SyncedItemInfo so fetchTracksForItems uses the correct
-        // Jellyfin endpoint even when these items aren't loaded in the library yet.
-        const syncedGenrePlaylists = items.filter(
-          (i: SyncedItemInfo) => i.type === 'genre' || i.type === 'playlist',
-        );
-        if (syncedGenrePlaylists.length > 0) {
-          registry.setItemTypes(
-            syncedGenrePlaylists.map((i: SyncedItemInfo) => ({
-              id: i.id,
-              type: i.type as 'genre' | 'playlist',
-            })),
-          );
-        }
-        const syncedGenrePlaylistIds = new Set(
-          syncedGenrePlaylists.map((i: SyncedItemInfo) => i.id),
+      // Fetch the server's tracks of every synced item: the lists loaded from the
+      // device database miss the tracks that have no record. The comparison
+      // above already cached them in the main process.
+      // Other uncached items are fetched only when convertToMp3=false; with MP3
+      // on their estimate is always tick-based.
+      if (options) {
+        // Types come from SyncedItemInfo so items not loaded in the library yet
+        // still use the right Jellyfin endpoint.
+        registry.setItemTypes(
+          items.map((i: SyncedItemInfo) => ({ id: i.id, type: i.type ?? 'album' })),
         );
 
-        const uncachedOther = options.itemIds.filter(
-          (id) =>
-            options.itemTypes[id] && !registry.hasItemTracks(id) && !syncedGenrePlaylistIds.has(id),
-        );
+        const uncachedOther = options.convertToMp3
+          ? []
+          : options.itemIds.filter(
+              (id) => options.itemTypes[id] && !registry.hasItemTracks(id) && !syncedIds.has(id),
+            );
 
         const toFetch = [
-          ...syncedGenrePlaylistIds,
+          ...syncedIds,
           ...(shouldSkipUncachedFetch(uncachedOther) ? [] : uncachedOther),
         ];
 
@@ -747,6 +752,7 @@ export function useDeviceSelections() {
     previouslySyncedItems: activeState.syncedItems,
     syncedItemsInfo: activeState.syncedItemsInfo,
     outOfSyncItems: activeState.outOfSyncItems,
+    trackStatus: activeState.trackStatus,
     estimatedSizeBytes,
     projectedAudioBytes,
     isTickEstimate,

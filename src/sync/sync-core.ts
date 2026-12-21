@@ -3032,7 +3032,8 @@ class SyncCoreImpl {
 
       // Detect new / changed / unchanged server tracks
       for (const track of serverTracks) {
-        const synced = syncedItemMap.get(track.id);
+        // A track has one record per device, under the first item that synced it.
+        const synced = syncedItemMap.get(track.id) ?? syncedMap.get(track.id);
 
         // ORAIN-0705 AC3: when an `fs` is provided, gate the preview on actual
         // on-disk presence. A synced_tracks record whose destinationPath no
