@@ -106,6 +106,9 @@ function tracks(ext: 'mp3' | 'flac', asSeenBy: 'old release' | 'this release'): 
 
 const TYPES = new Map<string, ItemType>([['list-1', 'playlist']]);
 
+/** Track ids whose download fails, to stop a sync half way. */
+const broken = new Set<string>();
+
 function makeCore(list: TrackInfo[]): SyncCore {
   const converter = createMockConverter();
   converter.convertStreamToMp3WithMeta = converter.convertStreamToMp3 = async (input, output) => {
@@ -117,6 +120,7 @@ function makeCore(list: TrackInfo[]): SyncCore {
     getPlaylistTracks: async () => list,
     getItem: async (id) => ({ id, name: 'Mix', type: 'Playlist' }),
     downloadItemStream: async (id) => {
+      if (broken.has(id)) throw new Error('unplugged');
       const { Readable } = await import('node:stream');
       return Readable.from([audioOf(id)]);
     },
@@ -172,6 +176,7 @@ const read = (rel: string): Buffer => readFileSync(join(dest, rel));
 const IN_FOLDERS = ALBUMS.map((a) => `Music/Artist/${a}/01 - Intro.mp3`);
 
 beforeEach(() => {
+  broken.clear();
   root = mkdtempSync(join(tmpdir(), 'jt-winpaths-'));
   dest = join(root, 'device');
   h.userData = join(root, 'userdata');
@@ -334,6 +339,34 @@ describe.each([
     await sync(tracks(ext, 'this release'), convert);
 
     expect(files()).toContain('01 - Intro.mp3');
+  });
+
+  it.each([
+    ['with written sizes', false],
+    ['without written sizes (0.7.2)', true],
+  ])('gives each folder its own audio after an interrupted sync, %s', async (_name, noSizes) => {
+    await oldReleaseSyncs(ext, convert);
+    if (noSizes) {
+      for (const id of ALBUMS) updateSyncedTrackSizes(dest, id, { writtenSize: null });
+    }
+    const list = tracks(ext, 'this release');
+    // The first track reaches its folder; the second never does.
+    broken.add('Two');
+    await makeCore(list).sync({
+      itemIds: ['list-1'],
+      itemTypes: TYPES,
+      destinationPath: dest,
+      options: { ...OPTIONS, convertToMp3: convert },
+    });
+    expect(files()).toContain(IN_FOLDERS[0]);
+    broken.clear();
+
+    await sync(list, convert);
+
+    for (const [i, album] of ALBUMS.entries()) {
+      expect(read(IN_FOLDERS[i]).equals(audioOf(album)), `audio of ${album}`).toBe(true);
+    }
+    expect(files()).toEqual(['Mix.m3u8', ...IN_FOLDERS]);
   });
 
   it('does the same when the records have no written sizes (0.7.2)', async () => {

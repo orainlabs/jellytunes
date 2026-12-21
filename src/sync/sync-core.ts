@@ -667,6 +667,11 @@ function normalizeOwnedPath(p: string): string {
   return p.replace(/\\/g, '/');
 }
 
+/** File name as FAT and NTFS compare it. */
+function fileNameKey(p: string): string {
+  return path.posix.basename(normalizeOwnedPath(p)).toLowerCase();
+}
+
 /**
  * SyncCore implementation
  */
@@ -1469,13 +1474,11 @@ class SyncCoreImpl {
     const coverArtChanged = syncedRecord.coverArtMode !== coverArtMode;
     const pathChanged = syncedRecord.destinationPath !== outputPath;
 
-    const sharesFlatPath = isWindowsServerPath(syncedRecord.serverPath ?? '')
-      ? this.recordsAtSamePath(syncedRecord).length > 1
-      : false;
+    const sharesFlatPath = this.sharesFlatName(syncedRecord, destinationPath);
     // Flat copies of a Windows server: same-named tracks were written over one
-    // file. When the sizes do not say whose audio it is, leave it alone and
-    // download the track to its folder.
-    if (pathChanged && sharesFlatPath && !(await this.isOnlyRecordOfFile(syncedRecord))) {
+    // file, and nothing on record says whose audio it holds now (not even the
+    // size, after a conversion or an interrupted sync). Never rename it.
+    if (pathChanged && sharesFlatPath) {
       return this.copyOrConvertTrack(
         track,
         path.dirname(outputPath),
@@ -3592,64 +3595,56 @@ class SyncCoreImpl {
     return (await this.deps.fs.stat(rec.destinationPath)).size !== rec.writtenSize;
   }
 
-  /** Records, one per track, that point at the same file as `rec`. */
-  private recordsAtSamePath(rec: SyncedTrackRecord): SyncedTrackRecord[] {
-    const target = normalizeOwnedPath(rec.destinationPath);
-    const byTrack = new Map<string, SyncedTrackRecord>();
-    for (const other of this.runRecords) {
-      if (normalizeOwnedPath(other.destinationPath) === target) byTrack.set(other.trackId, other);
-    }
-    return [...byTrack.values()];
+  /** A record of a Windows server's track whose file sits in the destination root. */
+  private isFlatWindowsRecord(rec: SyncedTrackRecord, destinationPath: string): boolean {
+    const root = normalizeOwnedPath(destinationPath).replace(/\/+$/, '');
+    return (
+      isWindowsServerPath(rec.serverPath ?? '') &&
+      path.posix.dirname(normalizeOwnedPath(rec.destinationPath)) === root
+    );
   }
 
-  /** True when the file at the record's path matches its size and no other's. */
-  private async isOnlyRecordOfFile(rec: SyncedTrackRecord): Promise<boolean> {
-    if (!(await this.deps.fs.exists(rec.destinationPath))) return false;
-    const { size } = await this.deps.fs.stat(rec.destinationPath);
-    const matching = this.recordsAtSamePath(rec).filter(
-      (r) => r.writtenSize == null || r.writtenSize === size,
+  /** Whether another track has a file of the same name as this flat record. */
+  private sharesFlatName(rec: SyncedTrackRecord, destinationPath: string): boolean {
+    if (!this.isFlatWindowsRecord(rec, destinationPath)) return false;
+    const name = fileNameKey(rec.destinationPath);
+    return this.runRecords.some(
+      (other) => other.trackId !== rec.trackId && fileNameKey(other.destinationPath) === name,
     );
-    return matching.length === 1 && matching[0].trackId === rec.trackId;
   }
 
   /**
-   * Older releases wrote every track of a Windows server into the root, so
-   * several records could name one file there. Once no record points at it any
-   * more, remove it and its .lrc if they are still what a sync wrote.
+   * Older releases wrote every track of a Windows server into the root, where
+   * same-named tracks overwrote each other. Once no record points at such a
+   * file, remove it and its .lrc if they are still what a sync wrote.
    */
   private async removeLeftoverFlatCopies(destinationPath: string): Promise<void> {
-    const shared = new Map<string, SyncedTrackRecord[]>();
-    for (const rec of this.runRecords) {
-      if (!isWindowsServerPath(rec.serverPath ?? '')) continue;
-      const target = normalizeOwnedPath(rec.destinationPath);
-      shared.set(target, this.recordsAtSamePath(rec));
-    }
-    for (const [target, records] of shared) {
-      if (records.length < 2) shared.delete(target);
-    }
-    if (shared.size === 0) return;
+    const flat = this.runRecords.filter((rec) => this.sharesFlatName(rec, destinationPath));
+    if (flat.length === 0) return;
 
     try {
       const current = await this.loadOwnedRecords(destinationPath);
       const referenced = await this.getM3u8ReferencedPaths(destinationPath);
-      const root = `${normalizeOwnedPath(destinationPath).replace(/\/+$/, '')}/`;
-      for (const [target, records] of shared) {
-        if (current.has(target) || !target.startsWith(root)) continue;
-        if (referenced.has(target.slice(root.length))) continue;
+      const all = [...this.runRecords, ...current.values()];
+      for (const target of new Set(flat.map((r) => normalizeOwnedPath(r.destinationPath)))) {
+        if (current.has(target) || referenced.has(path.posix.basename(target))) continue;
 
+        const name = fileNameKey(target);
+        const sameName = all.filter((r) => fileNameKey(r.destinationPath) === name);
         if (await this.deps.fs.exists(target)) {
           const { size } = await this.deps.fs.stat(target);
-          const ours =
-            records.every((r) => r.writtenSize == null) ||
-            records.some((r) => r.writtenSize === size);
-          if (!ours) continue; // changed since a sync wrote it: the user's now
+          const noSizes = flat
+            .filter((r) => normalizeOwnedPath(r.destinationPath) === target)
+            .every((r) => r.writtenSize == null);
+          // Otherwise it changed since a sync wrote it: the user's now.
+          if (!noSizes && !sameName.some((r) => r.writtenSize === size)) continue;
           await this.deps.fs.unlink(target);
         }
 
         const lrcPath = target.replace(/\.[^.]+$/, '.lrc');
         if (!(await this.deps.fs.exists(lrcPath))) continue;
         const { size } = await this.deps.fs.stat(lrcPath);
-        if (records.some((r) => r.lrcWrittenSize === size)) await this.deps.fs.unlink(lrcPath);
+        if (sameName.some((r) => r.lrcWrittenSize === size)) await this.deps.fs.unlink(lrcPath);
       }
     } catch (error) {
       // Whatever could not be checked or removed stays on the device.
