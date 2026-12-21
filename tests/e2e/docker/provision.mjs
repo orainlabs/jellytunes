@@ -96,6 +96,12 @@ async function addLibrary(token) {
     token,
     body: {
       LibraryOptions: {
+        // No internet lookups: the fixtures carry their own tags, and MusicBrainz often answers 503.
+        TypeOptions: ['MusicArtist', 'MusicAlbum'].map((Type) => ({
+          Type,
+          MetadataFetchers: [],
+          ImageFetchers: [],
+        })),
         PathInfos: [{ Path: process.env.JELLYFIN_MUSIC_PATH ?? '/media/music' }],
         EnableRealtimeMonitor: false,
       },

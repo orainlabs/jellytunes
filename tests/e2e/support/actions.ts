@@ -126,7 +126,8 @@ export function listTree(root: string): string[] {
   const walk = (dir: string, prefix: string): void => {
     const entries = readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.name === '.DS_Store') continue;
+      // Finder's and Windows' own entries; the latter cannot be read at a drive root.
+      if (['.DS_Store', 'System Volume Information', '$RECYCLE.BIN'].includes(entry.name)) continue;
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) walk(join(dir, entry.name), rel);
       else out.push(rel);

@@ -4,6 +4,7 @@ import type { ElectronApplication, Page } from '@playwright/test';
 import { test, expect, launchApp, login } from '../support/app';
 import {
   addDestination,
+  deviceSelector,
   dismissSyncSuccessModal,
   listTree,
   selectAlbum,
@@ -29,7 +30,7 @@ const BETA_TRACKS = [`${BETA}/01 - Beta One.mp3`, `${BETA}/02 - Beta Two.mp3`];
 const FIRST_SYNC_FILES = [`${ALPHA}/01 - Alpha One.mp3`, ALPHA_THREE, ...BETA_TRACKS];
 
 async function openDevice(page: Page, destDir: string): Promise<void> {
-  await page.locator(`[data-testid="device-item"][data-device-path="${destDir}"]`).click();
+  await page.locator(deviceSelector(destDir)).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 }
 

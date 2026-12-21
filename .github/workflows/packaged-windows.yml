@@ -1,19 +1,39 @@
 name: Packaged app (Windows)
 
 # The installed app against a real Jellyfin on windows-latest.
+# Advisory: not part of `pr-gate`.
 on:
-  # Temporary, until the PR: proves the steps on this branch.
+  pull_request:
+    branches: ['**']
+    paths:
+      - 'src/sync/**'
+      - 'src/main/**'
+      - 'tests/e2e/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/packaged-windows.yml'
   push:
-    branches: ['ci/windows-packaged']
+    # The branch entry is temporary, until the PR.
+    branches: ['ci/packaged-windows']
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: packaged-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   packaged:
-    name: packaged (Windows)
+    name: packaged (Windows, ${{ matrix.fs }})
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        fs: [fat32, exfat]
     env:
       JELLYFIN_ZIP_URL: https://repo.jellyfin.org/files/server/windows/stable/v12.4/amd64/jellyfin_12.4-amd64.zip
       JELLYFIN_ZIP_SHA256: D62B5B30390213680FD1FAE5484082AE27B2A778CFD40A473AD7B1E4147D75A6
@@ -42,6 +62,9 @@ jobs:
           if (-not (Test-Path $app)) { throw "Not found after install: $app" }
           "JT_E2E_APP=$app" >> $env:GITHUB_ENV
 
+      - name: Create the drive
+        run: ./tests/e2e/windows/virtual-disk.ps1 -FileSystem ${{ matrix.fs }} -Letter X
+
       - name: Download Jellyfin
         run: |
           $zip = "$env:RUNNER_TEMP\jellyfin.zip"
@@ -64,8 +87,32 @@ jobs:
           try {
             node tests/e2e/docker/provision.mjs
             if ($LASTEXITCODE -ne 0) { throw 'Provisioning failed' }
-            pnpm exec playwright test --config tests/e2e/playwright.config.ts e1-connection e2-sync --project=jellyfin-12.4
-            if ($LASTEXITCODE -ne 0) { throw 'Specs failed' }
+            function Run-Specs([string]$spec) {
+              pnpm exec playwright test --config tests/e2e/playwright.config.ts $spec --project=jellyfin-12.4
+              if ($LASTEXITCODE -ne 0) { throw "Specs failed: $spec" }
+              # Each run writes its own report; keep them all for the upload.
+              $script:run++
+              Copy-Item tests/e2e/.artifacts "$env:RUNNER_TEMP\artifacts-$script:run" -Recurse -ErrorAction SilentlyContinue
+            }
+            $script:run = 0
+            # e13: MP3 conversion, playlist, resync copies nothing, user files untouched, no temp files.
+            $env:JT_E2E_DEST = 'X:\'
+            Run-Specs 'e13-user-files'
+            Remove-Item Env:JT_E2E_DEST
+
+            New-Item -ItemType Directory X:\sub | Out-Null
+            $env:JT_E2E_DEST_PARENT = 'X:\sub'
+            Run-Specs 'e13-user-files'
+            Remove-Item Env:JT_E2E_DEST_PARENT
+
+            # A destination so deep that the longest track path is just under Windows' 259 characters.
+            # The longest file below it is "\music\Test Artist A\Album Alpha\03 - Alpha Three.flac".
+            $tail = '\music\Test Artist A\Album Alpha\03 - Alpha Three.flac'.Length
+            $deep = 'X:\' + ('d' * (258 - $tail - 3))
+            New-Item -ItemType Directory $deep | Out-Null
+            Write-Host "deep destination: $($deep.Length) characters, longest path $($deep.Length + $tail)"
+            $env:JT_E2E_DEST = $deep
+            Run-Specs 'e2-sync'
           } finally {
             Stop-Process -Id $server.Id -Force
             Get-Content "$env:RUNNER_TEMP\jellyfin.log" -Tail 60
@@ -75,8 +122,9 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: packaged-windows-report
+          name: packaged-windows-report-${{ matrix.fs }}
           path: |
             tests/e2e/report
             tests/e2e/.artifacts
+            ${{ runner.temp }}/artifacts-*
           retention-days: 7

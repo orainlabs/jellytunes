@@ -1,6 +1,9 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { launchOptions } from './app';
-import { deviceSelector } from './actions';
+import { destination, launchOptions } from './app';
+import { deviceSelector, listTree } from './actions';
 
 describe('launchOptions', () => {
   it('starts the built main entry when no installed app is given', () => {
@@ -28,5 +31,34 @@ describe('deviceSelector', () => {
     expect(deviceSelector('/tmp/dest')).toBe(
       '[data-testid="device-item"][data-device-path="/tmp/dest"]',
     );
+  });
+});
+
+describe('destination', () => {
+  it('uses the given folder and leaves it in place', () => {
+    expect(destination({ JT_E2E_DEST: 'X:\\' })).toEqual({ dir: 'X:\\', temporary: false });
+  });
+
+  it('creates a folder under the given parent, to be removed afterwards', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'jt-parent-'));
+    const result = destination({ JT_E2E_DEST_PARENT: parent });
+
+    expect(result.temporary).toBe(true);
+    expect(result.dir.startsWith(join(parent, 'jt-e2e-dest-'))).toBe(true);
+    rmSync(parent, { recursive: true, force: true });
+  });
+});
+
+describe('listTree', () => {
+  it('leaves out the folders Windows adds to a drive root', () => {
+    const root = mkdtempSync(join(tmpdir(), 'jt-root-'));
+    for (const dir of ['System Volume Information', '$RECYCLE.BIN']) {
+      mkdirSync(join(root, dir));
+      writeFileSync(join(root, dir, 'x'), '');
+    }
+    writeFileSync(join(root, 'song.mp3'), '');
+
+    expect(listTree(root)).toEqual(['song.mp3']);
+    rmSync(root, { recursive: true, force: true });
   });
 });

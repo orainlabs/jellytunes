@@ -32,6 +32,17 @@ export function launchApp(userDataDir: string): Promise<ElectronApplication> {
   return electron.launch(launchOptions(userDataDir) as Parameters<typeof electron.launch>[0]);
 }
 
+/**
+ * The sync destination of a scenario. A temporary folder by default. The
+ * packaged check points it at a disk it created: `JT_E2E_DEST` is used as it is
+ * and never removed, `JT_E2E_DEST_PARENT` holds the temporary folder.
+ */
+export function destination(env: NodeJS.ProcessEnv = process.env) {
+  if (env.JT_E2E_DEST) return { dir: env.JT_E2E_DEST, temporary: false };
+  const parent = env.JT_E2E_DEST_PARENT || tmpdir();
+  return { dir: mkdtempSync(join(parent, 'jt-e2e-dest-')), temporary: true };
+}
+
 interface AppFixtures {
   userDataDir: string;
   destDir: string;
@@ -84,9 +95,9 @@ export const test = base.extend<
 
   // eslint-disable-next-line no-empty-pattern
   destDir: async ({}, use) => {
-    const dir = mkdtempSync(join(tmpdir(), 'jt-e2e-dest-'));
+    const { dir, temporary } = destination();
     await use(dir);
-    rmSync(dir, { recursive: true, force: true });
+    if (temporary) rmSync(dir, { recursive: true, force: true });
   },
 
   // Reads the per-version server config so each project's spec uses the
