@@ -35,8 +35,8 @@ jobs:
       matrix:
         fs: [fat32, exfat]
     env:
-      JELLYFIN_URL: https://repo.jellyfin.org/files/server/macos/stable/v12.4/arm64/jellyfin_12.4-arm64.tar.xz
-      JELLYFIN_SHA256: c107d4e0d85e8ba12924c9114d2a8ad43e9d83540a67923dbef788b93311fe2d
+      JELLYFIN_ARCHIVE_URL: https://repo.jellyfin.org/files/server/macos/stable/v12.4/arm64/jellyfin_12.4-arm64.tar.xz
+      JELLYFIN_ARCHIVE_SHA256: c107d4e0d85e8ba12924c9114d2a8ad43e9d83540a67923dbef788b93311fe2d
       FFMPEG_URL: https://repo.jellyfin.org/files/ffmpeg/macos/7.x/7.1.4-3/arm64/jellyfin-ffmpeg_7.1.4-3_portable_macarm64-gpl.tar.xz
       FFMPEG_SHA256: 99d689816a41075574928a0b3059101fd454fc58f465c99105a73b5c415ac86d
       E2E_EXTERNAL_SERVER: '1'
@@ -76,7 +76,7 @@ jobs:
             mkdir "$RUNNER_TEMP/$1"
             tar -xf "$RUNNER_TEMP/$1.tar.xz" -C "$RUNNER_TEMP/$1"
           }
-          fetch server "$JELLYFIN_URL" "$JELLYFIN_SHA256"
+          fetch server "$JELLYFIN_ARCHIVE_URL" "$JELLYFIN_ARCHIVE_SHA256"
           fetch ffmpeg "$FFMPEG_URL" "$FFMPEG_SHA256"
           node tests/e2e/fixtures/generate.mjs
 
