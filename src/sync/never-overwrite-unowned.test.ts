@@ -579,3 +579,64 @@ describe('playlists (.m3u8)', () => {
     expectUserFilesUnchanged(before, [mine]);
   });
 });
+
+describe('cover art mode across an app restart', () => {
+  const restart = () => {
+    closeDatabase();
+    initDatabase();
+  };
+  const changes = async (coverArtMode: 'off' | 'embed') => {
+    const diff = await makeCore([track(1)]).analyzeDiff(ITEMS.ids, ITEMS.types, dest, {
+      coverArtMode,
+      bitrate: '192k',
+      convertToMp3: false,
+    });
+    return diff.items.flatMap((item) => item.changes).filter((c) => c.changeType !== 'unchanged');
+  };
+
+  it('keeps "off", so the preview reports no cover change', async () => {
+    await setupSync(makeCore([track(1)]));
+    expect(recordOf(1)?.coverArtMode).toBe('off');
+
+    restart();
+
+    expect(recordOf(1)?.coverArtMode).toBe('off');
+    expect(await changes('off')).toEqual([]);
+  });
+
+  it('keeps "embed"', async () => {
+    await setupSync(makeCore([track(1)]), { coverArtMode: 'embed' });
+
+    restart();
+
+    expect(recordOf(1)?.coverArtMode).toBe('embed');
+    expect(await changes('embed')).toEqual([]);
+  });
+
+  it('leaves the records the same however many times it starts', async () => {
+    await setupSync(makeCore([track(1)]));
+    const before = getSyncedTracksForDevice(dest);
+
+    restart();
+    restart();
+
+    expect(getSyncedTracksForDevice(dest)).toEqual(before);
+  });
+
+  // What an install that was already flipped to "embed" goes through.
+  it('retags a record left as "embed" once when the setting is "off"', async () => {
+    await setupSync(makeCore([track(1)]), { coverArtMode: 'embed' });
+    restart();
+    const retag = vi.fn(async () => ({ success: true }));
+    const core = () => makeCore([track(1)], {}, true, CONFIG, { tagFile: retag });
+
+    await setupSync(core());
+    expect(retag).toHaveBeenCalledTimes(1);
+    expect(recordOf(1)?.coverArtMode).toBe('off');
+
+    restart();
+    await setupSync(core());
+    expect(retag).toHaveBeenCalledTimes(1);
+    expect(await changes('off')).toEqual([]);
+  });
+});
