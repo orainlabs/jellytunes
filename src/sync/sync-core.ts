@@ -2982,7 +2982,7 @@ class SyncCoreImpl {
     const found = await Promise.all(
       records.map(async (rec) => {
         if (!answered.has(rec.itemId) || listed.has(rec.trackId)) return null;
-        if (!rec.serverPath || rec.writtenSize == null) return null;
+        if (!rec.serverPath || rec.writtenSize === null) return null;
         const file = normalizeOwnedPath(rec.destinationPath);
         if ((uses.get(pathKey(file)) ?? 0) > 1) return null;
         if (this.isPlaylistProtected(file, destinationPath, protectedPaths)) return null;
