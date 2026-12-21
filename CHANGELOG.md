@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.7.3] — 2026-12-21
+
+### Data safety
+
+- **JellyTunes only changes files it wrote**. A file already on the device that JellyTunes has no record of, or whose size changed since it was written, is no longer overwritten, retagged, re-encoded, moved or deleted. This covers audio, `.lrc`, `cover.jpg` and playlists. The sync summary shows how many files were left as they were. 0.7.2 overwrote a file of a different size at the same path, and deleted files with the same name in another audio format.
+- **Removing items deletes only what a sync recorded.** 0.7.2 deleted whatever sat at the path it derived from the server, any same-name playlist, and every non-music file in a folder left without music. Now a folder is emptied only of OS files such as `.DS_Store` and `Thumbs.db`. If the sync records or a playlist on the device cannot be read, nothing is removed and the reason is shown.
+- **Switching lyrics to "Embed" removes only the `.lrc` files that earlier syncs wrote**, not every `.lrc` with a matching name.
+- **Files are written under a temporary name, checked, then renamed**. A full disk, a cancelled sync or a crashed conversion no longer leaves a cut file under the real name, or removes the old file with nothing to replace it. An unplugged drive can still lose data that the system had not written out yet.
+- **Known limit.** If the drive letter or mount path changes, or the database is lost, files from earlier syncs are not recognised. They are kept, not updated or removed, and counted in the summary.
+
 ### Changed
 
 - **Electron 44.13.3.** Updates the bundled Electron to the latest 44.x, which includes the Electron and Chromium security fixes released since 44.3.
@@ -11,11 +21,18 @@
 
 ### Fixed
 
+- **A failed update check is no longer shown as "Up to date"** and is not cached for 24 hours. About now says "Could not check for updates. Try again later."
 - **macOS: the window could stay blank after the keychain prompt.** The app asked for the keychain while the window was still loading, and if the prompt stayed open for about 15 seconds or more the page never appeared until you restarted. It now asks after the window has loaded. The app is not signed, so macOS still asks again after each update.
 - **Cover art set to "None" made every file look changed after a restart.** At each start the app recorded those files as having embedded cover art, so the sync preview listed them all as changed and the next sync rewrote their tags. The setting is now kept. If you use "None", the first sync after this update may rewrite the tags one more time.
 - **Lyrics were missing from FLAC converted to MP3** ([#49](https://github.com/orainlabs/jellytunes/issues/49)). With lyrics set to "Embed", the lyrics were written with the source format instead of the format of the file on the device, and FFmpeg failed. The ReplayGain step had the same wrong format and logged a warning; its tags were already present, copied from the source during the conversion.
-- **Windows: conversions failed on tracks whose destination path reached 260 characters** ([#27](https://github.com/orainlabs/jellytunes/issues/27)). FFmpeg could not open the temporary input and exited with code 1. On Windows, and on NTFS, FAT32 and exFAT destinations, a file name that would push the path past the limit is now cut to fit. The start of the name, with the track number, is kept; when part of the name is dropped it ends with a short tag (for example `~a1b2`) made from the full name, so two tracks almost never share a file name (with 4 or fewer free characters they still can). The sync summary tells you how many names were shortened. On Windows, FFmpeg and ffprobe now get every path in the `\\?\` form, so a conversion no longer fails in a destination folder longer than 245 characters.
+- **Windows: conversions failed on tracks whose destination path reached 260 characters** ([#27](https://github.com/orainlabs/jellytunes/issues/27)). FFmpeg could not open the temporary input and exited with code 1. On Windows, and on NTFS, FAT32 and exFAT destinations, a file name that would push the path past the limit is now cut to fit. The start of the name, with the track number, is kept; when part of the name is dropped it ends with a short tag (for example `~a1b2`) made from the full name, so two tracks almost never share a file name (with 4 or fewer free characters they still can). The sync summary tells you how many names were shortened.
 - **Playlist (`.m3u8`) entries now point at the file that was actually written**, including converted extensions and sanitised or shortened names. The playlist and the sync used to build the path separately.
+
+### Internal
+
+- E2E tests run in CI against Jellyfin 12.4 and 10.11.11, and migrate databases from v0.2.1, v0.3.0 and v0.7.2.
+- A release waits for the maintainer's approval before anything is published.
+- The update-check service keeps the last good answer from GitHub and serves it when GitHub fails.
 
 ## [0.7.2] — 2026-10-01
 
