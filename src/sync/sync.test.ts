@@ -7776,6 +7776,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
       expect.stringContaining('Artist/Album 2'),
       expect.any(String),
       'off',
+      null,
       'v2.4',
     );
   });
@@ -7828,6 +7829,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
       expect.stringContaining('Artist/Album 2'),
       expect.any(String),
       'off',
+      null,
       'v2.3',
     );
   });
@@ -7922,6 +7924,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
       expect.stringContaining('Artist/Album 2'),
       expect.any(String),
       'off',
+      null,
       'v2.4',
     );
   });
@@ -8014,6 +8017,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
       expect.stringContaining('Artist/Album 2'),
       expect.any(String),
       'off',
+      null,
       'v2.4',
     );
     expect(result.success).toBe(true);

@@ -59,7 +59,8 @@ vi.mock('../main/database', () => ({
       serverPath: args[8],
       serverRootPath: args[9],
       lyricsMode: args[10],
-      id3TagVersion: args[11],
+      writtenSize: args[11],
+      id3TagVersion: args[12],
       syncedAt: new Date().toISOString(),
     };
     const index = dbState.records.findIndex((r) => r.trackId === record.trackId);

@@ -5,7 +5,7 @@ import { test, expect, login } from '../support/app';
 import { addDestination, dismissSyncSuccessModal, listTree, selectAlbum } from '../support/actions';
 
 /**
- * E12 — legacy ID3 tags.
+ * E14 — legacy ID3 tags.
  *
  * The per-device "Use legacy ID3 tags" switch writes MP3 files with
  * ID3v2.3 (`-id3v2_version 3`) for older players that cannot read ID3v2.4
@@ -13,8 +13,8 @@ import { addDestination, dismissSyncSuccessModal, listTree, selectAlbum } from '
  * to ID3v1 or the filename.
  *
  * Two paths are covered:
- *   E12a — FLAC sources converted to MP3 with legacy tags on.
- *   E12b — MP3 sources copied as-is (128k fixtures, so needsConversion()
+ *   E14a — FLAC sources converted to MP3 with legacy tags on.
+ *   E14b — MP3 sources copied as-is (128k fixtures, so needsConversion()
  *          is false at 192k). These store no encoded_bitrate, and a second
  *          preview must still report them as already synced — the
  *          regression that made copied MP3s look permanently out of sync.
@@ -68,7 +68,7 @@ function mp3Files(destDir: string): string[] {
   return listTree(destDir).filter((file) => file.endsWith('.mp3'));
 }
 
-test('E12a: legacy mode converts FLAC sources to ID3v2.3 MP3s', async ({
+test('E14a: legacy mode converts FLAC sources to ID3v2.3 MP3s', async ({
   page,
   app,
   destDir,
@@ -100,7 +100,7 @@ test('E12a: legacy mode converts FLAC sources to ID3v2.3 MP3s', async ({
   }
 });
 
-test('E12b: legacy mode on copied MP3s stays in sync on a second preview', async ({
+test('E14b: legacy mode on copied MP3s stays in sync on a second preview', async ({
   page,
   app,
   destDir,
