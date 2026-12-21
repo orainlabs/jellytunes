@@ -74,6 +74,10 @@ vi.mock('../main/database', () => ({
   getSyncedItems: vi.fn(() => []),
   removeSyncedTracksForItem: vi.fn(),
   removeSyncedTrack: vi.fn(),
+  updateSyncedTrackSizes: vi.fn((_mountPoint: string, trackId: string, sizes: object) => {
+    const record = dbState.records.find((r) => r.trackId === trackId);
+    if (record) Object.assign(record, sizes);
+  }),
 }));
 
 function mockSpawn(): { calls: string[][]; restore: () => void } {
@@ -427,6 +431,90 @@ describe('analyzeDiff after sync reports no pending work', () => {
     expect(diff.totals.metadataChanged).toBe(0);
     expect(diff.totals.pathChanged).toBe(0);
     expect(diff.totals.newTracks).toBe(0);
+  });
+
+  describe('switching the setting on a synced device', () => {
+    const itemTypes = new Map([[ITEM_ID, 'album' as const]]);
+    const mp3 = () =>
+      makeTrack({
+        id: 'mp3-track',
+        name: 'Song',
+        path: '/music/Artist/Album/song.mp3',
+        format: 'mp3',
+        bitrate: 128_000,
+      });
+
+    async function syncedDevice() {
+      const state = { tracks: [mp3()] };
+      const fs = createMockFileSystem();
+      fs.__setDirectory?.('/mnt/usb');
+      const converter = createMockConverter();
+      const download = vi.fn();
+      const api = createMockApiClient({
+        getTracksForItems: async () => ({ tracks: state.tracks, errors: [] }),
+      });
+      const downloadStream = api.downloadItemStream.bind(api);
+      api.downloadItemStream = (...args) => {
+        download(...args);
+        return downloadStream(...args);
+      };
+      const core = createSyncCore(config, { api, fs, converter });
+      const run = (id3TagVersion: 'v2.4' | 'v2.3') =>
+        core.sync({
+          itemIds: [ITEM_ID],
+          itemTypes,
+          destinationPath: '/mnt/usb',
+          options: { id3TagVersion },
+        });
+      await run('v2.4');
+      const written = dbState.records[0].destinationPath as string;
+      const tagFile = vi.spyOn(converter, 'tagFile').mockImplementation(async (_in, out) => {
+        await fs.writeFile(out, Buffer.alloc(BODY_SIZE + 10, 1));
+        return { success: true };
+      });
+      download.mockClear();
+      return { state, fs, run, written, tagFile, download };
+    }
+
+    it('re-tags our file in place and records its new size', async () => {
+      const { run, written, tagFile, download } = await syncedDevice();
+
+      await run('v2.3');
+
+      expect(tagFile).toHaveBeenCalledTimes(1);
+      expect(tagFile.mock.calls[0].slice(0, 2)).toEqual([written, written]);
+      expect(download).not.toHaveBeenCalled();
+      expect(dbState.records[0]).toMatchObject({
+        id3TagVersion: 'v2.3',
+        writtenSize: BODY_SIZE + 10,
+      });
+    });
+
+    it('leaves a file the user changed alone', async () => {
+      const { fs, run, written, tagFile, download } = await syncedDevice();
+      await fs.writeFile(written, Buffer.alloc(BODY_SIZE + 500, 7));
+
+      await run('v2.3');
+
+      expect(tagFile).not.toHaveBeenCalled();
+      expect(download).not.toHaveBeenCalled();
+      expect((await fs.stat(written)).size).toBe(BODY_SIZE + 500);
+      expect(dbState.records[0].id3TagVersion).toBe('v2.4');
+    });
+
+    it('moves and re-tags a renamed track, without a second copy', async () => {
+      const { state, fs, run, written, tagFile, download } = await syncedDevice();
+      state.tracks = [{ ...mp3(), path: '/music/Artist/Album/renamed.mp3' }];
+
+      await run('v2.3');
+
+      const moved = written.replace('song.mp3', 'renamed.mp3');
+      expect(download).not.toHaveBeenCalled();
+      expect(await fs.exists(written)).toBe(false);
+      expect(await fs.exists(moved)).toBe(true);
+      expect(tagFile.mock.calls.map((c) => c.slice(0, 2))).toEqual([[moved, moved]]);
+      expect(dbState.records[0]).toMatchObject({ destinationPath: moved, id3TagVersion: 'v2.3' });
+    });
   });
 });
 

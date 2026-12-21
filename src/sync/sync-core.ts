@@ -1533,7 +1533,13 @@ class SyncCoreImpl {
       return this.keptExistingResult();
     }
 
-    if (!metadataChanged && !bitrateChanged && !coverArtChanged && !id3TagChanged) {
+    // A move with a new tag version is still a move: tag the file where it lands.
+    if (
+      !metadataChanged &&
+      !bitrateChanged &&
+      !coverArtChanged &&
+      (pathChanged || !id3TagChanged)
+    ) {
       if (pathChanged) {
         // ORAIN-0705: three sub-cases for a pathChanged record:
         //   (a) audio already at outputPath → DB-only update (no rename, no download)
@@ -1549,6 +1555,16 @@ class SyncCoreImpl {
           if ((await this.classifyAudioPath(outputPath)) !== 'ours') {
             return this.keptExistingResult();
           }
+          const writtenTag = id3TagChanged
+            ? await this.retagMoved(
+                syncedRecord,
+                track,
+                outputPath,
+                coverArtMode,
+                trackMeta,
+                options,
+              )
+            : (options.id3TagVersion ?? 'v2.4');
           this.saveSyncedRecord(
             destinationPath,
             itemId,
@@ -1561,7 +1577,7 @@ class SyncCoreImpl {
             track.path ?? null,
             this.serverRootPath || null,
             options.lyricsMode ?? 'off',
-            options.id3TagVersion ?? 'v2.4',
+            writtenTag,
           );
           const lyricsResult = await this.processLyrics(
             track,
@@ -1637,6 +1653,16 @@ class SyncCoreImpl {
             return { ...copyResult };
           }
 
+          const writtenTag = id3TagChanged
+            ? await this.retagMoved(
+                syncedRecord,
+                track,
+                outputPath,
+                coverArtMode,
+                trackMeta,
+                options,
+              )
+            : (options.id3TagVersion ?? 'v2.4');
           this.saveSyncedRecord(
             destinationPath,
             itemId,
@@ -1649,7 +1675,7 @@ class SyncCoreImpl {
             track.path ?? null,
             this.serverRootPath || null,
             options.lyricsMode ?? 'off',
-            options.id3TagVersion ?? 'v2.4',
+            writtenTag,
           );
           const lyricsResult = await this.processLyrics(
             track,
@@ -1831,6 +1857,28 @@ class SyncCoreImpl {
       ...copyResult,
       // ORAIN-0739 AC7: errorPhase is already on the spread.
     };
+  }
+
+  /**
+   * Rewrites the tags of a file that was just moved. Returns the tag version the
+   * file has now: the old one when tagging fails, so the next sync tries again.
+   */
+  private async retagMoved(
+    syncedRecord: SyncedTrackRecord,
+    track: TrackInfo,
+    outputPath: string,
+    coverArtMode: CoverArtMode,
+    trackMeta: TrackMetadata,
+    options: ReturnType<typeof resolveSyncOptions>,
+  ): Promise<string> {
+    const embedCover =
+      coverArtMode === 'embed'
+        ? await this.getCoverArtBuffer(track.id, track.albumId, coverArtMode)
+        : undefined;
+    const result = await this.deps.converter.tagFile(outputPath, outputPath, trackMeta, embedCover);
+    if (result.success) return options.id3TagVersion ?? 'v2.4';
+    this.log.warn(`Re-tag failed for ${track.name}: ${result.error}`);
+    return syncedRecord.id3TagVersion ?? 'v2.4';
   }
 
   private async copyOrConvertTrack(

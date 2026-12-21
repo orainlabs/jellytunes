@@ -2,9 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Legacy ID3 tags**, a switch per device for older players that cannot read ID3v2.4 ([#29](https://github.com/orainlabs/jellytunes/pull/29), thanks @russelljennings). MP3 files are written with ID3v2.3. Turning it on or off rewrites the tags of the MP3 files already synced to that device.
+
 ### Fixed
 
 - **Folders are kept when the Jellyfin server runs on Windows** ([#54](https://github.com/orainlabs/jellytunes/issues/54)). Earlier versions wrote every track to the root of the device, so tracks with the same file name overwrote each other. If your Jellyfin server runs on Windows, the next sync moves your music on the device into Artist/Album folders. Tracks that shared a file name are downloaded again.
+- With MP3 conversion on, an MP3 that was copied as it is no longer shows as out of sync forever.
 - The sync preview of a device that was synced before now counts the tracks that are missing from it and the files that are going to move. On the first visit it showed them as already on the device, or left them out.
 
 ## [0.7.3] — 2026-12-21

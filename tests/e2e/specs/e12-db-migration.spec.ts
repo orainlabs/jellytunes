@@ -105,7 +105,7 @@ test.describe('database migration from an older release', () => {
   });
 
   test('the schema files cover the releases that changed it', () => {
-    expect(VERSIONS).toEqual(['v0.2.1', 'v0.3.0', 'v0.7.2']);
+    expect(VERSIONS).toEqual(['v0.2.1', 'v0.3.0', 'v0.7.2', 'v0.7.3']);
   });
 
   for (const version of VERSIONS) {
