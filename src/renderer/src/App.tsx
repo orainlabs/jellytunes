@@ -683,6 +683,7 @@ function AppConnected({
                 }}
                 onCoverArtModeChange={(m) => {
                   deviceSelections.updateConvertOptions(sync.convertToMp3, sync.bitrate, m);
+                  void deviceSelections.revalidateDevice({ coverArtMode: m });
                   sync.setCoverArtMode(m);
                   const destId = savedDestinations.find(
                     (d) => d.path === deviceSelections.activeDevicePath,

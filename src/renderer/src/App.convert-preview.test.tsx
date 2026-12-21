@@ -81,4 +81,23 @@ describe('App: the preview follows the conversion settings', () => {
     await act(async () => screen.getByTestId('mp3-toggle').click());
     await waitFor(() => expect(lastOptions()).toMatchObject({ convertToMp3: false }));
   });
+
+  it('compares the device again after a cover art change', async () => {
+    localStorage.setItem(
+      'jellytunes_destinations',
+      JSON.stringify([{ id: '1', name: 'a', path: '/mnt/a' }]),
+    );
+    render(<App />);
+    const destination = () =>
+      screen
+        .getAllByTestId('device-item')
+        .find((el) => el.getAttribute('data-device-path') === '/mnt/a') as HTMLElement;
+    await waitFor(() => expect(destination()).toBeDefined());
+    await act(async () => destination().click());
+    await waitFor(() => expect(mockApi.analyzeDiff).toHaveBeenCalled());
+
+    await act(async () => screen.getByRole('button', { name: 'Folder image' }).click());
+
+    await waitFor(() => expect(lastOptions()).toMatchObject({ coverArtMode: 'companion' }));
+  });
 });
