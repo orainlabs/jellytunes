@@ -95,7 +95,7 @@ async function addLibrary(token) {
     method: 'POST',
     token,
     body: {
-      LibraryOptions: { PathInfos: [{ Path: '/media/music' }], EnableRealtimeMonitor: false },
+      LibraryOptions: { PathInfos: [{ Path: process.env.JELLYFIN_MUSIC_PATH ?? '/media/music' }], EnableRealtimeMonitor: false },
     },
   });
 }

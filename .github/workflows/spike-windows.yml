@@ -1,0 +1,103 @@
+name: Spike (Windows)
+
+# Throwaway, never merged. Answers three questions on windows-latest.
+on:
+  push:
+    branches: ['spike/windows-ci']
+
+permissions:
+  contents: read
+
+jobs:
+  jellyfin:
+    name: a. Jellyfin 12.4 for Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093
+        with:
+          version: 10
+      - uses: actions/setup-node@0355742c943ddb13ca8a6b700f824231caa91e75
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      # Only what generate.mjs needs: the FFmpeg binary.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Generate fixtures
+        run: node tests/e2e/fixtures/generate.mjs
+      - name: Download and start Jellyfin
+        run: |
+          $zip = "$env:RUNNER_TEMP\jellyfin.zip"
+          curl.exe -fsSL -o $zip https://repo.jellyfin.org/files/server/windows/stable/v12.4/amd64/jellyfin_12.4-amd64.zip
+          Get-FileHash $zip -Algorithm SHA256
+          Expand-Archive $zip "$env:RUNNER_TEMP\jellyfin"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\jellyfin" -Recurse -Filter jellyfin.exe | Select-Object -First 1
+          $ffmpeg = Get-ChildItem "$env:RUNNER_TEMP\jellyfin" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Write-Host "exe: $($exe.FullName)  ffmpeg: $($ffmpeg.FullName)"
+          "JELLYFIN_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+          "JELLYFIN_FFMPEG=$($ffmpeg.FullName)" >> $env:GITHUB_ENV
+      # The server is started and provisioned in one step: background processes
+      # do not outlive the step that starts them.
+      - name: Provision
+        env:
+          JELLYFIN_MUSIC_PATH: ${{ github.workspace }}\tests\e2e\fixtures\music
+        run: |
+          $d = "$env:RUNNER_TEMP\jf-data"
+          $argList = @('--datadir', $d, '--nowebclient')
+          if ($env:JELLYFIN_FFMPEG) { $argList += @('--ffmpeg', $env:JELLYFIN_FFMPEG) }
+          $server = Start-Process $env:JELLYFIN_EXE -ArgumentList $argList -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\jellyfin.log"
+          try {
+            node tests/e2e/docker/provision.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Provisioning failed' }
+            $cfg = Get-Content tests/e2e/.server.json | ConvertFrom-Json
+            $auth = @{ Authorization = "MediaBrowser Token=`"$($cfg.apiKey)`"" }
+            $items = Invoke-RestMethod "$($cfg.url)/Items?userId=$($cfg.userId)&IncludeItemTypes=Audio&Recursive=true&Fields=Path" -Headers $auth
+            Write-Host "tracks: $($items.TotalRecordCount)  first path: $($items.Items[0].Path)"
+            Invoke-WebRequest "$($cfg.url)/Items/$($items.Items[0].Id)/Download" -Headers $auth -OutFile "$env:RUNNER_TEMP\track.bin"
+            Write-Host "downloaded bytes: $((Get-Item "$env:RUNNER_TEMP\track.bin").Length)"
+          } finally {
+            Stop-Process -Id $server.Id -Force
+            Get-Content "$env:RUNNER_TEMP\jellyfin.log" -Tail 60
+          }
+
+  disk:
+    name: b. Virtual disk (${{ matrix.fs }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fs: [fat32, exfat]
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+      - run: ./scripts/spike/virtual-disk.ps1 -FileSystem ${{ matrix.fs }} -Letter X
+
+  installed:
+    name: c. Playwright on the installed app
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093
+        with:
+          version: 10
+      - uses: actions/setup-node@0355742c943ddb13ca8a6b700f824231caa91e75
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - uses: actions/setup-python@c8813ba1bc76ebf779b911ad8ffccbf2e449cb48
+        with:
+          python-version: '3.11'
+      - run: pnpm install --frozen-lockfile
+      - name: Build the installer
+        run: pnpm build && pnpm exec electron-builder --win --x64 --publish never
+      - name: Install silently and drive it
+        run: |
+          $installer = Get-ChildItem release -Filter *.exe | Select-Object -First 1
+          Write-Host "installer: $($installer.Name)"
+          Start-Process $installer.FullName -ArgumentList '/S' -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", $env:ProgramFiles -Recurse -Filter JellyTunes.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw 'JellyTunes.exe not found after install' }
+          Write-Host "installed: $($app.FullName)"
+          node scripts/spike/launch-installed.mjs $app.FullName
