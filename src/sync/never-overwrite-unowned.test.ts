@@ -640,3 +640,74 @@ describe('cover art mode across an app restart', () => {
     expect(await changes('off')).toEqual([]);
   });
 });
+
+describe('a track whose file the server renamed', () => {
+  const NEW_AUDIO = 'Artist/Album/01 Renamed.flac';
+  // Only the file name changes: same title and tags.
+  const moved: TrackInfo = { ...track(1), path: '/media/music/Artist/Album/01 Renamed.flac' };
+
+  it('is moved, and the old name is gone', async () => {
+    await setupSync(makeCore([track(1)]));
+
+    await setupSync(makeCore([moved]));
+
+    expect(existsSync(join(dest, ...AUDIO.split('/')))).toBe(false);
+    expect(existsSync(join(dest, ...NEW_AUDIO.split('/')))).toBe(true);
+  });
+
+  it.each([
+    ['moved', moved],
+    ['downloaded again after a retitle', { ...moved, name: 'Renamed' }],
+  ])("is never %s over a file of the user's at the new name", async (_label, after) => {
+    await setupSync(makeCore([track(1)]));
+    const userFile = put(NEW_AUDIO, 'a file of the user with the new name');
+    const before = snapshot(dest);
+
+    await runSync(makeCore([after]));
+
+    // Our file under the old name is not deleted either: nothing replaced it.
+    expectUserFilesUnchanged(before, [userFile, AUDIO]);
+  });
+});
+
+describe('folders emptied by a removal', () => {
+  const remove = () => makeCore([track(1)]).removeItems(ITEMS.ids, ITEMS.types, dest);
+
+  it('go away together with the files the OS left in them', async () => {
+    await setupSync(makeCore([track(1)]));
+    put('Artist/Album/.DS_Store', 'finder');
+    put('Artist/Album/Thumbs.db', 'explorer');
+    put('Artist/desktop.ini', 'explorer');
+
+    await remove();
+
+    expect(existsSync(join(dest, 'Artist'))).toBe(false);
+    expect(existsSync(dest)).toBe(true);
+  });
+
+  it("stay when they hold a file of the user's, OS files included", async () => {
+    await setupSync(makeCore([track(1)]));
+    const userFiles = [put('Artist/Album/notes.txt', 'mine'), put('Artist/Album/.DS_Store', 'x')];
+    const before = snapshot(dest);
+
+    await remove();
+
+    expect(existsSync(join(dest, ...AUDIO.split('/')))).toBe(false);
+    expectUserFilesUnchanged(before, userFiles);
+  });
+});
+
+describe("a file of the user's that differs from a track only in letter case", () => {
+  // One file on Windows and macOS, two on Linux: the user's content must
+  // survive a sync and a removal on both kinds of file system.
+  it('keeps its content through a sync and a removal', async () => {
+    const userFile = put('Artist/Album/01 SONG 1.flac', 'the user wrote this one');
+    const before = snapshot(dest);
+
+    await runSync(makeCore([track(1)]));
+    expectUserFilesUnchanged(before, [userFile]);
+
+    await makeCore([track(1)]).removeItems(ITEMS.ids, ITEMS.types, dest);
+    expectUserFilesUnchanged(before, [userFile]);
+  });
+});
