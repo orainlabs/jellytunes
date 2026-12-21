@@ -73,6 +73,15 @@ const onDevice = (dest: string): string[] =>
     .map((f) => basename(f))
     .sort();
 
+/** File names of the playlist's tracks, as the server lists them now. */
+async function playlistTracks(server: ServerConfig, id: string): Promise<string[]> {
+  const { Items } = await api<{ Items: { Path: string }[] }>(
+    server,
+    `/Playlists/${id}/Items?userId=${server.userId}&Fields=Path`,
+  );
+  return Items.map((i) => i.Path.split(/[\\/]/).pop()!).sort();
+}
+
 async function openPreview(page: Page, destDir: string): Promise<void> {
   await deviceEntry(page, destDir).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
@@ -132,6 +141,9 @@ test('E16: tracks removed on the server leave the device once confirmed', async 
       `/Playlists/${playlistId}/Items?ids=${after.get(ONE_RENAMED)}&userId=${serverConfig.userId}`,
       'POST',
     );
+    await expect
+      .poll(() => playlistTracks(serverConfig, playlistId))
+      .toEqual([ONE_RENAMED, TWO].sort());
 
     // A relaunch, so nothing of the old library is left in the app.
     await app.close();
@@ -153,7 +165,11 @@ test('E16: tracks removed on the server leave the device once confirmed', async 
     await expect(folderBox()).not.toBeChecked();
     await confirm(page);
 
-    expect(onDevice(destDir)).toEqual([LONE, ONE_RENAMED, TWO].sort());
+    const seen = JSON.stringify({
+      server: await playlistTracks(serverConfig, playlistId),
+      device: listTree(destDir).filter((f) => !userFilePaths.includes(f)),
+    });
+    expect(onDevice(destDir), seen).toEqual([LONE, ONE_RENAMED, TWO].sort());
     const [playlistFile] = listTree(destDir).filter((f) => f === `${PLAYLIST}.m3u8`);
     const listed = readFileSync(join(destDir, playlistFile), 'utf8')
       .split(/\r?\n/)
