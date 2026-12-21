@@ -18,6 +18,8 @@ This release is about not losing files. If you keep your own music, playlists or
 
 **Cover art "None" stays set.** After a restart, every file looked changed and the next sync rewrote its tags. The setting is now kept. If you use "None", the first sync after this update may rewrite the tags one more time.
 
+**macOS blank window after the keychain prompt.** If the prompt stayed open for about 15 seconds or more, the window stayed blank until you restarted. JellyTunes now asks after the window has loaded. The app is not signed, so macOS still asks again after each update.
+
 **Windows long paths** ([#27](https://github.com/orainlabs/jellytunes/issues/27)). Tracks whose path reached 260 characters failed to convert. Their file names are now shortened to fit, and the sync tells you how many. A shortened name keeps the track number.
 
 **A sync with a few failed tracks is not a failed sync** ([#27](https://github.com/orainlabs/jellytunes/issues/27)). It now says "Sync completed with errors", shows what was copied and what failed, and each error says what to do.
