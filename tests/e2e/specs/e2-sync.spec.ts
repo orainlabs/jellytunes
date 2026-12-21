@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, login } from '../support/app';
 import { addDestination, listTree, selectAlbum, deviceEntry } from '../support/actions';
@@ -37,4 +37,6 @@ test('E2: syncing an album writes the expected tree to the destination', async (
   await expect(page.getByTestId('sync-preview-modal')).toBeHidden();
 
   await expect.poll(() => listTree(destDir), { timeout: 120_000 }).toEqual(library.albumAlphaTree);
+  // The first sync marks the device (#22)
+  expect(existsSync(join(destDir, '.jellytunes-device.json'))).toBe(true);
 });

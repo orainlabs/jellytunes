@@ -137,6 +137,8 @@ const SYSTEM_ENTRIES = new Set([
   '.TemporaryItems',
   'System Volume Information',
   '$RECYCLE.BIN',
+  // JellyTunes' own device marker, not part of the library
+  '.jellytunes-device.json',
 ]);
 
 /** Recursive file listing, relative to root, sorted. Directories are not listed. */
