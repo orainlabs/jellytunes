@@ -5,6 +5,7 @@ import { test, expect, launchApp, login } from '../support/app';
 import {
   addDestination,
   deviceEntry,
+  deviceSelector,
   dismissSyncSuccessModal,
   listTree,
   selectAlbum,
@@ -149,15 +150,16 @@ test('E13: the user’s own files at the destination survive sync, resync and re
       const edited = hashTree(destDir, [ALPHA_THREE]);
 
       await openDevice(page, destDir);
+      // A detected drive keeps its own entry after the folder is removed.
+      const entries = page.locator(deviceSelector(destDir));
+      const entriesBefore = await entries.count();
       await page.getByTestId('sync-panel').getByTitle('Remove folder').click();
       const modal = page.getByTestId('remove-folder-modal');
       await modal.getByRole('checkbox').check();
       await modal.getByRole('button', { name: 'Remove and delete files' }).click();
 
       await expect(modal).toBeHidden({ timeout: 60_000 });
-      await expect(
-        page.locator(`[data-testid="device-item"][data-device-path="${destDir}"]`),
-      ).toHaveCount(0);
+      await expect(entries).toHaveCount(entriesBefore - 1);
       await expect(page.getByText('Some files were not removed')).toHaveCount(0);
 
       expect(listTree(destDir)).toEqual(tree(ALPHA_THREE));
