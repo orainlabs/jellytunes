@@ -2,7 +2,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect, login } from '../support/app';
-import { addDestination, listTree, selectAlbum } from '../support/actions';
+import { addDestination, listTree, selectAlbum, deviceSelector } from '../support/actions';
 
 const TEMP_PREFIXES = ['jellytunes_', 'jt-'];
 
@@ -49,7 +49,7 @@ test('E5: cancelling a sync leaves no partial files and no temp orphans', async 
   await selectAlbum(page, 'Album Gamma');
 
   // Return to device sync panel with selections
-  await page.locator(`[data-testid="device-item"][data-device-path="${destDir}"]`).click();
+  await page.locator(deviceSelector(destDir)).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 
   // MP3 conversion enables cancellation during conversion

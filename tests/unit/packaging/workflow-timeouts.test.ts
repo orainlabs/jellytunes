@@ -37,6 +37,7 @@ const MIN_TIMEOUT_MINUTES: Readonly<Record<string, number>> = {
   'deploy-workers.yml': 30,
   'build-test.yml': 180,
   'release.yml': 180,
+  'packaged-windows.yml': 45,
 };
 
 const workflowsDir = join('.github', 'workflows');

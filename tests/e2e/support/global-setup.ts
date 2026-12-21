@@ -10,7 +10,7 @@ import {
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
   const mainEntry = join(__dirname, '..', '..', '..', 'dist', 'main', 'index.js');
-  if (!existsSync(mainEntry)) {
+  if (!process.env.JT_E2E_APP && !existsSync(mainEntry)) {
     throw new Error(`Missing ${mainEntry}. Run: pnpm build`);
   }
 
