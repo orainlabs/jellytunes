@@ -14,6 +14,8 @@ import { addDestination, dismissSyncSuccessModal, listTree, selectAlbum } from '
  *
  * Two paths are covered:
  *   E14a — FLAC sources converted to MP3 with legacy tags on.
+ *          (The fixtures carry no year, so there is no TYER frame to check;
+ *          src/sync/id3-tag-version.test.ts covers TYER against real FFmpeg.)
  *   E14b — MP3 sources copied as-is (128k fixtures, so needsConversion()
  *          is false at 192k). These store no encoded_bitrate, and a second
  *          preview must still report them as already synced — the
@@ -94,7 +96,6 @@ test('E14a: legacy mode converts FLAC sources to ID3v2.3 MP3s', async ({
   for (const relative of mp3Files(destDir)) {
     const info = parseId3(join(destDir, relative));
     expect(info.major, `${relative} is not ID3v2.3`).toBe(3);
-    expect(info.frames, `${relative} is missing TYER`).toContain('TYER');
     expect(info.frames, `${relative} must not contain the v2.4 TDRC frame`).not.toContain('TDRC');
     expect(info.hasId3v1, `${relative} unexpectedly has an ID3v1 tag`).toBe(false);
   }
@@ -126,7 +127,6 @@ test('E14b: legacy mode on copied MP3s stays in sync on a second preview', async
   for (const relative of mp3Files(destDir)) {
     const info = parseId3(join(destDir, relative));
     expect(info.major, `${relative} is not ID3v2.3`).toBe(3);
-    expect(info.frames).toContain('TYER');
     expect(info.hasId3v1).toBe(false);
   }
 
