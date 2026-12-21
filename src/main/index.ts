@@ -15,6 +15,7 @@ import { createMainApiClient } from './api-client';
 import { detectSnapEnv, type SnapEnv } from './snap-env';
 import { createUpdateChecker, type UpdateCheckResult } from './update-checker';
 import { createSecureStorageProvider, type StorageProvider } from './secure-storage';
+import { createStorageGate } from './storage-gate';
 import {
   saveSession as saveSessionHandler,
   loadSession as loadSessionHandler,
@@ -682,6 +683,8 @@ function createWindow(): void {
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate));
 
+  sessionStorageGate.watch(mainWindow);
+
   // ORAIN-0764: ready-to-show never fires on Electron 44 + native Wayland.
   showWindowWithFallback({
     window: mainWindow,
@@ -720,13 +723,14 @@ function createWindow(): void {
 // ---------------------------------------------------------------------------
 const SESSION_FILE = () => join(app.getPath('userData'), 'session.enc');
 
-/** Active provider — set by `initSecureStorageProvider()` at app boot. */
+/** Active provider — set by `initSecureStorageProvider()`. */
 let sessionStorageProvider: StorageProvider | null = null;
 
 /**
- * Probe secret-tool once and pick the right provider. Safe to call from
- * `app.whenReady()` — it never blocks longer than the runner's own
- * timeout (2s by default), and the result is reused for every IPC call.
+ * Probe secret-tool once (Linux only) and pick the right provider. Started by
+ * `sessionStorageGate`, not at boot: on macOS the safeStorage call blocks the
+ * main process while the keychain prompt is up. The result is reused for every
+ * IPC call.
  *
  * Exported for the test suite — production code never imports it.
  */
@@ -742,7 +746,7 @@ export async function initSecureStorageProvider(): Promise<StorageProvider | nul
   // Resolve the probe exactly once at startup. The selector is sync, so we
   // wait here and feed the boolean in as `secretToolAvailable` — no
   // mutation of the wrapper, no Object.assign duck-typed patch.
-  const secretToolAvailable = await secretStore.isAvailable();
+  const secretToolAvailable = process.platform === 'linux' && (await secretStore.isAvailable());
   sessionStorageProvider = createSecureStorageProvider({
     secretStore,
     safeStorage,
@@ -756,13 +760,17 @@ export async function initSecureStorageProvider(): Promise<StorageProvider | nul
   return sessionStorageProvider;
 }
 
+// The session IPC handlers await `ready`, so the renderer never reads "no
+// provider" (which looks like a logged-out user) while the init is pending.
+const sessionStorageGate = createStorageGate(initSecureStorageProvider, log);
+
 ipcMain.handle('session:save', async (_event, plaintext: string) => {
   // ORAIN-0564 SO-2: extracted to `./session-handlers.ts` for testability.
   // The contract is shape-agnostic — the renderer is responsible for never
   // including the password in `plaintext` (SO-1 strips it). The main
   // process does not log the plaintext.
   return saveSessionHandler({
-    provider: sessionStorageProvider,
+    provider: await sessionStorageGate.ready,
     filePath: SESSION_FILE(),
     plaintext,
     fs,
@@ -772,16 +780,16 @@ ipcMain.handle('session:save', async (_event, plaintext: string) => {
 
 ipcMain.handle('session:load', async () => {
   return loadSessionHandler({
-    provider: sessionStorageProvider,
+    provider: await sessionStorageGate.ready,
     filePath: SESSION_FILE(),
     fs,
     log,
   });
 });
 
-ipcMain.handle('session:clear', () => {
+ipcMain.handle('session:clear', async () => {
   return clearSessionHandler({
-    provider: sessionStorageProvider,
+    provider: await sessionStorageGate.ready,
     filePath: SESSION_FILE(),
     fs,
     log,
@@ -790,9 +798,11 @@ ipcMain.handle('session:clear', () => {
 
 // ORAIN-0590: tell the renderer whether an OS-backed encryption provider
 // is available, so the login screen can show the no-persistence banner
-// before the user has even tried to log in. The probe is cached at boot
-// (see initSecureStorageProvider).
-ipcMain.handle('app:sessionStorageAvailable', () => sessionStorageProvider !== null);
+// before the user has even tried to log in. The answer waits for the gate.
+ipcMain.handle(
+  'app:sessionStorageAvailable',
+  async () => (await sessionStorageGate.ready) !== null,
+);
 
 // ---------------------------------------------------------------------------
 // IPC path validation helper — see ./path-validation.ts (extracted ORAIN-0757
@@ -1733,10 +1743,6 @@ void app.whenReady().then(() => {
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window);
   });
-  // Probe secret-tool once at boot and pick the active session-storage
-  // provider. Non-blocking — the IPC handlers fall back gracefully if the
-  // probe is still in flight when the user logs in.
-  void initSecureStorageProvider();
   createWindow();
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
