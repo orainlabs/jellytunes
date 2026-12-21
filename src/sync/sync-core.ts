@@ -25,6 +25,7 @@ import type {
   LyricsMode,
   SyncError,
   FetchFailure,
+  RemovedOnServer,
 } from './types';
 
 import path from 'path';
@@ -2887,16 +2888,7 @@ class SyncCoreImpl {
           continue;
         }
 
-        // A playlist on the device may reference this file. Compare the
-        // recorded path relative to the destination, which is exactly what
-        // the playlist lines hold (shortened or sanitised names included).
-        const destRoot = normalizeOwnedPath(destinationPath).replace(/\/+$/, '');
-        if (outputPath.startsWith(`${destRoot}/`)) {
-          const relativePath = outputPath.slice(destRoot.length + 1);
-          if (protectedPaths.has(relativePath)) continue; // referenced elsewhere
-        } else if (protectedPaths.size > 0) {
-          continue; // outside the destination: be conservative
-        }
+        if (this.isPlaylistProtected(outputPath, destinationPath, protectedPaths)) continue;
 
         // A file that changed after the sync wrote it belongs to the user now.
         if (
@@ -2943,6 +2935,93 @@ class SyncCoreImpl {
     }
 
     return { removed, errors, removedTrackIds };
+  }
+
+  /**
+   * The records of the selected items whose track the server no longer has and
+   * whose file is still the one a sync wrote. Deletes nothing.
+   */
+  async findRemovedOnServer(
+    itemIds: string[],
+    itemTypes: Map<string, ItemType>,
+    destinationPath: string,
+  ): Promise<RemovedOnServer<SyncedTrackRecord>> {
+    const none: RemovedOnServer<SyncedTrackRecord> = { gone: [], held: [] };
+    if (itemIds.length === 0) return none;
+
+    // Always a fresh fetch, and the raw list: deduplication would hide that a
+    // track is still in another item.
+    const { tracks, failedItems = [] } = await this.deps.api.getTracksForItems(itemIds, itemTypes);
+
+    // An item that failed, or returned nothing, says nothing about its records.
+    const answered = new Set(tracks.map((t) => t.parentItemId));
+    for (const failed of failedItems) answered.delete(failed.itemId);
+    const listed = new Set(tracks.map((t) => t.id));
+    const folderOf = (serverPath: string): string =>
+      path.posix.dirname(toPosixServerPath(serverPath));
+    const listedFolders = new Set(tracks.filter((t) => t.path).map((t) => folderOf(t.path)));
+
+    let records: SyncedTrackRecord[];
+    let protectedPaths: Set<string>;
+    try {
+      records = await this.loadRecords(destinationPath);
+      protectedPaths = await this.getM3u8ReferencedPaths(destinationPath);
+    } catch (error) {
+      this.log.debug(
+        `Skipped the search for removed tracks: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return none;
+    }
+    const uses = new Map<string, number>();
+    const pathKey = (p: string): string => normalizeOwnedPath(p).toLowerCase();
+    for (const rec of records) {
+      const key = pathKey(rec.destinationPath);
+      uses.set(key, (uses.get(key) ?? 0) + 1);
+    }
+
+    const found = await Promise.all(
+      records.map(async (rec) => {
+        if (!answered.has(rec.itemId) || listed.has(rec.trackId)) return null;
+        if (!rec.serverPath || rec.writtenSize == null) return null;
+        const file = normalizeOwnedPath(rec.destinationPath);
+        if ((uses.get(pathKey(file)) ?? 0) > 1) return null;
+        if (this.isPlaylistProtected(file, destinationPath, protectedPaths)) return null;
+        try {
+          if (!(await this.deps.fs.exists(file))) return null;
+          if ((await this.deps.fs.stat(file)).size !== rec.writtenSize) return null;
+        } catch {
+          return null;
+        }
+        if (!(await this.deps.api.isItemGone(rec.trackId))) return null;
+        return { rec, folder: folderOf(rec.serverPath) };
+      }),
+    );
+
+    const gone: SyncedTrackRecord[] = [];
+    const held = new Map<string, SyncedTrackRecord[]>();
+    for (const candidate of found) {
+      if (!candidate) continue;
+      const { rec, folder } = candidate;
+      if (listedFolders.has(folder)) gone.push(rec);
+      else held.set(folder, [...(held.get(folder) ?? []), rec]);
+    }
+    return { gone, held: [...held].map(([folder, records]) => ({ folder, records })) };
+  }
+
+  /**
+   * Whether a playlist on the device references the file. Playlist lines hold
+   * the path relative to the destination.
+   */
+  private isPlaylistProtected(
+    outputPath: string,
+    destinationPath: string,
+    protectedPaths: Set<string>,
+  ): boolean {
+    const destRoot = normalizeOwnedPath(destinationPath).replace(/\/+$/, '');
+    if (outputPath.startsWith(`${destRoot}/`)) {
+      return protectedPaths.has(outputPath.slice(destRoot.length + 1));
+    }
+    return protectedPaths.size > 0; // outside the destination: be conservative
   }
 
   /**
@@ -3905,9 +3984,13 @@ class SyncCoreImpl {
     this.updateSizes(destinationPath, trackId, sizes);
   }
 
-  private async loadOwnedRecords(destinationPath: string): Promise<Map<string, SyncedTrackRecord>> {
+  private async loadRecords(destinationPath: string): Promise<SyncedTrackRecord[]> {
     const getTracks = this.deps.db?.getSyncedTracksForDevice ?? getSyncedTracksForDevice;
-    const records = await Promise.resolve(getTracks(destinationPath));
+    return Promise.resolve(getTracks(destinationPath));
+  }
+
+  private async loadOwnedRecords(destinationPath: string): Promise<Map<string, SyncedTrackRecord>> {
+    const records = await this.loadRecords(destinationPath);
     return new Map(records.map((rec) => [normalizeOwnedPath(rec.destinationPath), rec]));
   }
 
@@ -4523,6 +4606,8 @@ export function createSyncCore(config: SyncConfig, deps?: Partial<SyncDependenci
     estimateSize: (itemIds, itemTypes, options) => core.estimateSize(itemIds, itemTypes, options),
     removeItems: (itemIds, itemTypes, destinationPath) =>
       core.removeItems(itemIds, itemTypes, destinationPath),
+    findRemovedOnServer: (itemIds, itemTypes, destinationPath) =>
+      core.findRemovedOnServer(itemIds, itemTypes, destinationPath),
     testConnection: () => core.testConnection(),
     analyzeDiff: (...args) => core.analyzeDiff(...args),
   };
@@ -4550,6 +4635,11 @@ export interface SyncCore {
     itemTypes: Map<string, ItemType>,
     destinationPath: string,
   ): Promise<{ removed: number; errors: string[]; removedTrackIds: string[] }>;
+  findRemovedOnServer(
+    itemIds: string[],
+    itemTypes: Map<string, ItemType>,
+    destinationPath: string,
+  ): Promise<RemovedOnServer<SyncedTrackRecord>>;
   testConnection(): Promise<{ success: boolean; error?: string }>;
   analyzeDiff(
     itemIds: string[],
