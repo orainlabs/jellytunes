@@ -5,6 +5,7 @@
 ### Fixed
 
 - **Folders are kept when the Jellyfin server runs on Windows** ([#54](https://github.com/orainlabs/jellytunes/issues/54)). Earlier versions wrote every track to the root of the device, so tracks with the same file name overwrote each other. If your Jellyfin server runs on Windows, the next sync moves your music on the device into Artist/Album folders. Tracks that shared a file name are downloaded again.
+- The sync preview of a device that was synced before now counts the tracks that are missing from it and the files that are going to move. On the first visit it showed them as already on the device, or left them out.
 
 ## [0.7.3] — 2026-12-21
 
