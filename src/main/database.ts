@@ -172,6 +172,18 @@ export function initDatabase(): void {
     }
   }
 
+  // Migration: sync settings per destination. NULL means never chosen.
+  for (const [column, type] of [
+    ['convert_to_mp3', 'INTEGER'],
+    ['bitrate', 'TEXT'],
+    ['cover_art_mode', 'TEXT'],
+    ['id3_tag_version', 'TEXT'],
+  ]) {
+    if (!columnExists(db, 'devices', column)) {
+      db.exec(`ALTER TABLE devices ADD COLUMN ${column} ${type}`);
+    }
+  }
+
   log.info('Database ready');
 }
 
@@ -217,6 +229,104 @@ function upsertDevice(mountPoint: string, name?: string): number {
     .prepare('INSERT INTO devices (mount_point, name) VALUES (?, ?)')
     .run(mountPoint, name ?? mountPoint);
   return result.lastInsertRowid as number;
+}
+
+// ---------------------------------------------------------------------------
+// Device settings
+// ---------------------------------------------------------------------------
+
+const BITRATES = ['128k', '192k', '320k'] as const;
+const COVER_ART_MODES = ['embed', 'companion', 'off'] as const;
+const ID3_TAG_VERSIONS = ['v2.4', 'v2.3'] as const;
+
+export interface DeviceSettings {
+  convertToMp3: boolean;
+  bitrate: (typeof BITRATES)[number];
+  coverArtMode: (typeof COVER_ART_MODES)[number];
+  id3TagVersion: (typeof ID3_TAG_VERSIONS)[number];
+}
+
+function oneOf<T extends string>(allowed: readonly T[], value: unknown): T | undefined {
+  return allowed.find((a) => a === value);
+}
+
+/** The value most tracks of a device were written with, newest first on a tie. */
+function mostCommon(
+  deviceId: number,
+  column: 'encoded_bitrate' | 'cover_art_mode' | 'id3_tag_version',
+): unknown {
+  const row = requireDb()
+    .prepare(
+      `SELECT ${column} AS value FROM synced_tracks
+       WHERE device_id = ? AND ${column} IS NOT NULL
+       GROUP BY ${column} ORDER BY COUNT(*) DESC, MAX(synced_at) DESC LIMIT 1`,
+    )
+    .get(deviceId) as { value: string } | undefined;
+  return row?.value;
+}
+
+/**
+ * The settings of one destination: what was chosen for it, otherwise what its
+ * synced tracks show, otherwise the app defaults. Never another destination's.
+ */
+export function getDeviceSettings(mountPoint: string): DeviceSettings {
+  const device = requireDb()
+    .prepare(
+      `SELECT id, convert_to_mp3, bitrate, cover_art_mode, id3_tag_version
+       FROM devices WHERE mount_point = ?`,
+    )
+    .get(mountPoint) as
+    | {
+        id: number;
+        convert_to_mp3: number | null;
+        bitrate: string | null;
+        cover_art_mode: string | null;
+        id3_tag_version: string | null;
+      }
+    | undefined;
+
+  // A bitrate is only recorded for converted tracks
+  const recordedBitrate = device && oneOf(BITRATES, mostCommon(device.id, 'encoded_bitrate'));
+
+  return {
+    convertToMp3:
+      typeof device?.convert_to_mp3 === 'number'
+        ? device.convert_to_mp3 === 1
+        : recordedBitrate !== undefined,
+    bitrate: oneOf(BITRATES, device?.bitrate) ?? recordedBitrate ?? '192k',
+    coverArtMode:
+      oneOf(COVER_ART_MODES, device?.cover_art_mode) ??
+      (device && oneOf(COVER_ART_MODES, mostCommon(device.id, 'cover_art_mode'))) ??
+      'embed',
+    id3TagVersion:
+      oneOf(ID3_TAG_VERSIONS, device?.id3_tag_version) ??
+      (device && oneOf(ID3_TAG_VERSIONS, mostCommon(device.id, 'id3_tag_version'))) ??
+      'v2.4',
+  };
+}
+
+/** Stores the given settings of a destination; unknown values are ignored. */
+export function saveDeviceSettings(mountPoint: string, patch: Partial<DeviceSettings>): void {
+  const database = requireDb();
+  database
+    .prepare('INSERT OR IGNORE INTO devices (mount_point, name) VALUES (?, ?)')
+    .run(mountPoint, mountPoint);
+  database
+    .prepare(
+      `UPDATE devices SET
+         convert_to_mp3 = COALESCE(?, convert_to_mp3),
+         bitrate = COALESCE(?, bitrate),
+         cover_art_mode = COALESCE(?, cover_art_mode),
+         id3_tag_version = COALESCE(?, id3_tag_version)
+       WHERE mount_point = ?`,
+    )
+    .run(
+      typeof patch.convertToMp3 === 'boolean' ? Number(patch.convertToMp3) : null,
+      oneOf(BITRATES, patch.bitrate) ?? null,
+      oneOf(COVER_ART_MODES, patch.coverArtMode) ?? null,
+      oneOf(ID3_TAG_VERSIONS, patch.id3TagVersion) ?? null,
+      mountPoint,
+    );
 }
 
 // ---------------------------------------------------------------------------

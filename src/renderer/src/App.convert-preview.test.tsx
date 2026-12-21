@@ -16,6 +16,8 @@ const mockApi = {
   getDeviceInfo: vi.fn().mockResolvedValue({ total: 32e9, free: 16e9, used: 16e9 }),
   getFilesystem: vi.fn().mockResolvedValue('exfat'),
   getSyncedItems: vi.fn().mockResolvedValue([{ id: 'alb', name: 'Album', type: 'album' }]),
+  getDeviceSettings: vi.fn().mockResolvedValue(null),
+  saveDeviceSettings: vi.fn().mockResolvedValue(undefined),
   analyzeDiff: vi.fn().mockResolvedValue({ success: true, items: [] }),
   estimateSize: vi.fn().mockResolvedValue({ trackCount: 0, totalBytes: 0, formatBreakdown: {} }),
   onSyncProgress: vi.fn().mockReturnValue(() => {}),

@@ -206,6 +206,25 @@ const api = {
     syncCount: number;
   } | null> => ipcRenderer.invoke('sync:getDeviceInfo', mountPoint),
 
+  getDeviceSettings: (
+    mountPoint: string,
+  ): Promise<{
+    convertToMp3: boolean;
+    bitrate: '128k' | '192k' | '320k';
+    coverArtMode: 'off' | 'embed' | 'companion';
+    id3TagVersion: 'v2.4' | 'v2.3';
+  } | null> => ipcRenderer.invoke('device:getSettings', mountPoint),
+
+  saveDeviceSettings: (
+    mountPoint: string,
+    patch: {
+      convertToMp3?: boolean;
+      bitrate?: '128k' | '192k' | '320k';
+      coverArtMode?: 'off' | 'embed' | 'companion';
+      id3TagVersion?: 'v2.4' | 'v2.3';
+    },
+  ): Promise<boolean> => ipcRenderer.invoke('device:saveSettings', mountPoint, patch),
+
   getSyncHistory: (): Promise<
     Array<{
       id: number;

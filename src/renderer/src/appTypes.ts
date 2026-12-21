@@ -182,14 +182,24 @@ export interface ItemTypeIndex {
   genres: Set<string>;
 }
 
+export interface DeviceSettings {
+  convertToMp3: boolean;
+  bitrate: Bitrate;
+  coverArtMode: CoverArtMode;
+  /** ID3 version for MP3 output: 'v2.4' = modern, 'v2.3' = legacy players */
+  id3TagVersion: Id3TagVersion;
+}
+
+/** What a destination gets when nothing was chosen for it (mirrors the database). */
+export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
+  convertToMp3: false,
+  bitrate: '192k',
+  coverArtMode: 'embed',
+  id3TagVersion: 'v2.4',
+};
+
 export interface SavedDestination {
   id: string;
   name: string;
   path: string;
-  // Encoding prefs — undefined means original quality (no conversion)
-  convertToMp3?: boolean;
-  bitrate?: Bitrate;
-  coverArtMode?: 'off' | 'embed' | 'companion';
-  /** ID3 version for MP3 output; undefined/'v2.4' = modern, 'v2.3' = legacy players */
-  id3TagVersion?: Id3TagVersion;
 }

@@ -12,9 +12,9 @@ import type {
   Album,
   Playlist,
   Genre,
-  Bitrate,
-  Id3TagVersion,
+  DeviceSettings,
 } from './appTypes';
+import { DEFAULT_DEVICE_SETTINGS } from './appTypes';
 import { assertExhaustive } from './utils/assertExhaustive';
 
 import { AppHeader } from './components/AppHeader';
@@ -54,7 +54,6 @@ function AppConnected({
     destinations: savedDestinations,
     addDestination,
     removeDestination,
-    updateDestination: saveDestPrefs,
   } = useSavedDestinations();
 
   const lib = useLibrary(connection.jellyfinConfig, connection.userId);
@@ -241,14 +240,15 @@ function AppConnected({
     lib.handleTabChange(tab);
   };
 
-  const handleDestinationClick = async (
-    path: string,
-    forcedConvert?: boolean,
-    forcedBitrate?: Bitrate,
-    forcedCover?: 'off' | 'embed' | 'companion',
-    forcedId3?: Id3TagVersion,
-  ) => {
+  const latestDestinationClick = useRef(0);
+  const handleDestinationClick = async (path: string) => {
     if (!connection.jellyfinConfig || !connection.userId) return;
+
+    // Read before anything changes on screen. Each destination has its own
+    // settings; nothing carries over from the one that was open.
+    const click = ++latestDestinationClick.current;
+    const settings = (await window.api.getDeviceSettings(path)) ?? DEFAULT_DEVICE_SETTINGS;
+    if (click !== latestDestinationClick.current) return;
 
     // Inform the user their pending (unsynced) selections are preserved when switching devices
     const currentPath = sync.syncFolder;
@@ -308,29 +308,10 @@ function AppConnected({
       }
     }
 
-    // Load saved prefs for this destination (or use global defaults)
-    // forced* params come from handleAddFolder where state hasn't flushed yet;
-    // otherwise fall back to localStorage via savedDestinations.find
-    const savedDest = savedDestinations.find((d) => d.path === path);
-    const savedConvert = forcedConvert ?? savedDest?.convertToMp3 ?? sync.convertToMp3;
-    const savedBitrate = forcedBitrate ?? savedDest?.bitrate ?? sync.bitrate;
-    const savedCover = forcedCover ?? savedDest?.coverArtMode ?? 'embed';
-    const savedId3 = forcedId3 ?? savedDest?.id3TagVersion ?? 'v2.4';
-
-    // Unsaved drives too: the setting never carries over from the last destination
-    if (savedId3 !== sync.id3TagVersion) sync.setId3TagVersion(savedId3);
-
-    // Sync global state to saved prefs so the panel shows correct values on arrival
-    if (
-      savedDest &&
-      (savedConvert !== sync.convertToMp3 ||
-        savedBitrate !== sync.bitrate ||
-        savedCover !== sync.coverArtMode)
-    ) {
-      sync.setConvertToMp3(savedConvert);
-      sync.setBitrate(savedBitrate);
-      sync.setCoverArtMode(savedCover);
-    }
+    sync.setConvertToMp3(settings.convertToMp3);
+    sync.setBitrate(settings.bitrate);
+    sync.setCoverArtMode(settings.coverArtMode);
+    sync.setId3TagVersion(settings.id3TagVersion);
 
     await deviceSelections.activateDevice(path, {
       serverUrl: connection.jellyfinConfig.url,
@@ -338,10 +319,7 @@ function AppConnected({
       userId: connection.userId,
       itemIds,
       itemTypes,
-      convertToMp3: savedConvert,
-      bitrate: savedBitrate,
-      coverArtMode: savedCover,
-      id3TagVersion: savedId3,
+      ...settings,
       // RunTimeTicks from library fetch — enables instant tick-based size estimation
       itemTicks: {
         ...Object.fromEntries(extArtists.map((a) => [a.Id, a.RunTimeTicks ?? 0])),
@@ -355,23 +333,13 @@ function AppConnected({
   const handleAddFolder = async () => {
     const folder = await window.api.selectFolder();
     if (!folder) return;
-    const saved = addDestination(folder);
-    // addDestination is synchronous — saved has the (possibly new) dest with current prefs
-    const savedConvert = saved.convertToMp3 ?? sync.convertToMp3;
-    const savedBitrate = saved.bitrate ?? sync.bitrate;
-    const savedCover = saved.coverArtMode ?? 'embed';
-    const savedId3 = saved.id3TagVersion ?? 'v2.4';
-    if (savedConvert !== sync.convertToMp3 || savedBitrate !== sync.bitrate) {
-      sync.setConvertToMp3(savedConvert);
-      sync.setBitrate(savedBitrate);
-    }
-    if (savedCover !== sync.coverArtMode) {
-      sync.setCoverArtMode(savedCover);
-    }
-    if (savedId3 !== sync.id3TagVersion) {
-      sync.setId3TagVersion(savedId3);
-    }
-    void handleDestinationClick(folder, savedConvert, savedBitrate, savedCover, savedId3);
+    addDestination(folder);
+    void handleDestinationClick(folder);
+  };
+
+  const saveDeviceSettings = (patch: Partial<DeviceSettings>) => {
+    const path = deviceSelections.activeDevicePath;
+    if (path) void window.api.saveDeviceSettings(path, patch);
   };
 
   const handleRemoveDestination = async (
@@ -667,28 +635,19 @@ function AppConnected({
                   deviceSelections.updateConvertOptions(willBeOn, sync.bitrate);
                   // Compare again: the next sync writes other files than before.
                   void deviceSelections.revalidateDevice({ convertToMp3: willBeOn });
-                  const destId = savedDestinations.find(
-                    (d) => d.path === deviceSelections.activeDevicePath,
-                  )?.id;
-                  if (destId) saveDestPrefs(destId, { convertToMp3: willBeOn });
+                  saveDeviceSettings({ convertToMp3: willBeOn });
                 }}
                 onBitrateChange={(b) => {
                   deviceSelections.updateConvertOptions(sync.convertToMp3, b);
                   void deviceSelections.revalidateDevice({ bitrate: b });
                   sync.setBitrate(b);
-                  const destId = savedDestinations.find(
-                    (d) => d.path === deviceSelections.activeDevicePath,
-                  )?.id;
-                  if (destId) saveDestPrefs(destId, { bitrate: b });
+                  saveDeviceSettings({ bitrate: b });
                 }}
                 onCoverArtModeChange={(m) => {
                   deviceSelections.updateConvertOptions(sync.convertToMp3, sync.bitrate, m);
                   void deviceSelections.revalidateDevice({ coverArtMode: m });
                   sync.setCoverArtMode(m);
-                  const destId = savedDestinations.find(
-                    (d) => d.path === deviceSelections.activeDevicePath,
-                  )?.id;
-                  if (destId) saveDestPrefs(destId, { coverArtMode: m });
+                  saveDeviceSettings({ coverArtMode: m });
                 }}
                 onLyricsModeChange={(m) => sync.setLyricsMode(m)}
                 onId3TagVersionChange={(v) => {
@@ -699,10 +658,7 @@ function AppConnected({
                     v,
                   );
                   sync.setId3TagVersion(v);
-                  const destId = savedDestinations.find(
-                    (d) => d.path === deviceSelections.activeDevicePath,
-                  )?.id;
-                  if (destId) saveDestPrefs(destId, { id3TagVersion: v });
+                  saveDeviceSettings({ id3TagVersion: v });
                   // Re-run the diff so the preview and out-of-sync badges
                   // reflect that already-synced MP3s will be re-tagged.
                   void deviceSelections.revalidateDevice({
