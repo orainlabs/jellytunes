@@ -75,8 +75,18 @@ test('E15: a 320k to 128k change re-encodes the files on the device', async ({
   }
 
   await page.getByRole('button', { name: '128k', exact: true }).click();
-  await openPreview(page);
-  await expect(page.getByTestId('preview-updated-tracks-section')).toContainText('3 tracks');
+  // The device is compared again in the background after the change.
+  await expect(async () => {
+    await openPreview(page);
+    try {
+      await expect(page.getByTestId('preview-updated-tracks-section')).toContainText('3 tracks', {
+        timeout: 1_000,
+      });
+    } catch (error) {
+      await page.getByTestId('cancel-preview-button').click();
+      throw error;
+    }
+  }).toPass({ timeout: 60_000 });
   await confirmAndFinish(page);
 
   expect(files()).toEqual(first);

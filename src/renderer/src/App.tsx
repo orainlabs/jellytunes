@@ -665,6 +665,8 @@ function AppConnected({
                   const willBeOn = !sync.convertToMp3;
                   sync.setConvertToMp3(willBeOn);
                   deviceSelections.updateConvertOptions(willBeOn, sync.bitrate);
+                  // Compare again: the next sync writes other files than before.
+                  void deviceSelections.revalidateDevice({ convertToMp3: willBeOn });
                   const destId = savedDestinations.find(
                     (d) => d.path === deviceSelections.activeDevicePath,
                   )?.id;
@@ -672,6 +674,7 @@ function AppConnected({
                 }}
                 onBitrateChange={(b) => {
                   deviceSelections.updateConvertOptions(sync.convertToMp3, b);
+                  void deviceSelections.revalidateDevice({ bitrate: b });
                   sync.setBitrate(b);
                   const destId = savedDestinations.find(
                     (d) => d.path === deviceSelections.activeDevicePath,
