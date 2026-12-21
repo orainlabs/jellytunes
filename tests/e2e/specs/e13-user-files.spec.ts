@@ -44,13 +44,15 @@ async function ensureLoggedIn(page: Page, serverConfig: ServerConfig): Promise<v
 }
 
 /** Syncs the current selection and leaves the success modal open. */
-async function sync(page: Page, destDir: string, willRemove?: string): Promise<void> {
+async function sync(
+  page: Page,
+  destDir: string,
+  checkPreview?: () => Promise<void>,
+): Promise<void> {
   await openDevice(page, destDir);
   await page.getByTestId('sync-button').click();
   await page.getByTestId('sync-preview-modal').waitFor({ state: 'visible', timeout: 30_000 });
-  if (willRemove) {
-    await expect(page.getByTestId('preview-will-remove-section')).toContainText(willRemove);
-  }
+  await checkPreview?.();
   await page.getByTestId('confirm-sync-button').click();
   await expect(page.getByRole('heading', { name: /^Sync complete$/i })).toBeVisible({
     timeout: 180_000,
@@ -109,7 +111,15 @@ test('E13: the user’s own files at the destination survive sync, resync and re
       page = await app.firstWindow();
       await ensureLoggedIn(page, serverConfig);
 
-      await sync(page, destDir);
+      // Alpha Two has no record, the user's file holds its path: the preview
+      // counts it as new and the sync then leaves that file alone.
+      await sync(page, destDir, async () => {
+        await expect(page.getByTestId('preview-new-tracks-section')).toContainText('1 tracks');
+        await expect(page.getByTestId('preview-already-synced-section')).toContainText('4 tracks');
+        await expect(page.getByTestId('preview-total-row')).toContainText('5 tracks');
+        await expect(page.getByTestId('preview-updated-tracks-section')).toBeHidden();
+        await expect(page.getByTestId('preview-will-remove-section')).toBeHidden();
+      });
       await expect(page.getByText('Copied:')).toBeHidden();
       await expectLeftAsTheyWere(page, '1 file');
       await dismissSyncSuccessModal(page);
@@ -123,7 +133,9 @@ test('E13: the user’s own files at the destination survive sync, resync and re
 
     await test.step('C: deselecting an album removes only its synced tracks', async () => {
       await selectAlbum(page, 'Album Beta');
-      await sync(page, destDir, '2 tracks');
+      await sync(page, destDir, async () => {
+        await expect(page.getByTestId('preview-will-remove-section')).toContainText('2 tracks');
+      });
       await dismissSyncSuccessModal(page);
 
       // The user's cover.jpg and notes keep the Album Beta folder.
