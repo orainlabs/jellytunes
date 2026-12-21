@@ -3,7 +3,13 @@ import { chmodSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import ffprobe from '@ffprobe-installer/ffprobe';
 import { test, expect, login } from '../support/app';
-import { addDestination, dismissSyncSuccessModal, listTree, selectAlbum } from '../support/actions';
+import {
+  addDestination,
+  dismissSyncSuccessModal,
+  listTree,
+  selectAlbum,
+  deviceSelector,
+} from '../support/actions';
 
 /**
  * @ffprobe-installer publishes its binary as mode 644 (unlike @ffmpeg-installer),
@@ -46,7 +52,7 @@ test('E4: the MP3 toggle converts FLAC sources to playable MP3', async ({
   await selectAlbum(page, 'Album Alpha');
 
   // Click on the device again to return to device sync panel with selections
-  await page.locator(`[data-testid="device-item"][data-device-path="${destDir}"]`).click();
+  await page.locator(deviceSelector(destDir)).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 
   await page.getByTestId('mp3-toggle').click();
