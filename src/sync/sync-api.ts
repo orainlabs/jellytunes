@@ -5,7 +5,7 @@
  * Designed to be mockable for unit tests.
  */
 
-import type { TrackInfo, ItemType, SyncLogger } from './types';
+import type { TrackInfo, ItemType, SyncLogger, FetchFailure } from './types';
 import type { JellyfinTrackItem, JellyfinAlbumItem } from './types';
 import { buildAuthHeader, type BuildAuthHeaderInput } from '../shared/auth-headers';
 import { buildCoverArtUrl } from './cover-image';
@@ -93,7 +93,7 @@ export interface SyncApi {
   getTracksForItems(
     itemIds: string[],
     itemTypes: Map<string, ItemType>,
-  ): Promise<{ tracks: TrackInfo[]; errors: string[] }>;
+  ): Promise<{ tracks: TrackInfo[]; errors: string[]; failedItems?: FetchFailure[] }>;
 
   /** Get item information */
   getItem(itemId: string): Promise<{ id: string; name: string; type: string } | null>;
@@ -526,27 +526,36 @@ class SyncApiImpl implements SyncApi {
   private async getAlbumTracksBatch(
     albumIds: string[],
   ): Promise<Array<TrackInfo & { _albumId: string }>> {
+    const results = await this.getAlbumTracksSettled(albumIds);
+    return results.flatMap((result, i) => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value.map((t) => ({ ...t, _albumId: albumIds[i] }));
+    });
+  }
+
+  /** One result per album, in the order of `albumIds`. */
+  private async getAlbumTracksSettled(
+    albumIds: string[],
+  ): Promise<PromiseSettledResult<TrackInfo[]>[]> {
     // Resolve every album's Name/Year in chunked Ids= batches (1 call per chunk,
     // not 1 per album), then fetch tracks with one bounded parentId= query each.
     // Total: ceil(M/CHUNK) + M calls instead of the old 2M, with the per-album
     // fan-out capped by albumLimiter so we never flood the server.
     const albumMeta = await this.fetchAlbumMetaByIds(albumIds);
-    const results = await Promise.all(
+    return Promise.allSettled(
       albumIds.map((albumId) =>
-        this.albumLimiter.run(async () => {
+        this.albumLimiter.run(() => {
           const meta = albumMeta.get(albumId);
-          const tracks = await this.getAlbumTracksByParent(albumId, meta?.name, meta?.year);
-          return tracks.map((t) => ({ ...t, _albumId: albumId }));
+          return this.getAlbumTracksByParent(albumId, meta?.name, meta?.year);
         }),
       ),
     );
-    return results.flat();
   }
 
   async getTracksForItems(
     itemIds: string[],
     itemTypes: Map<string, ItemType>,
-  ): Promise<{ tracks: TrackInfo[]; errors: string[] }> {
+  ): Promise<{ tracks: TrackInfo[]; errors: string[]; failedItems: FetchFailure[] }> {
     const startTime = Date.now();
     this.logger?.debug(
       `[BATCH] getTracksForItems START items=${itemIds.length} (${Array.from(itemTypes.entries())
@@ -560,29 +569,30 @@ class SyncApiImpl implements SyncApi {
 
     const tracks: TrackInfo[] = [];
     const errors: string[] = [];
+    const failedItems: FetchFailure[] = [];
 
-    // Batch-fetch all albums in a single HTTP call instead of N parallel requests
+    // Albums share the metadata call but succeed or fail one by one: a selected
+    // album that was deleted on the server must not take the others with it.
     if (albumIds.length > 0) {
-      this.logger?.debug(
-        `[BATCH] getTracksForItems → batch fetching ${albumIds.length} albums in one HTTP call`,
-      );
-      try {
-        const albumTracks = await this.getAlbumTracksBatch(albumIds);
-        // parentItemId = albumId so the registry groups tracks under their album
-        for (const { _albumId, ...track } of albumTracks) {
-          tracks.push({ ...track, parentItemId: _albumId });
+      const results = await this.getAlbumTracksSettled(albumIds);
+      results.forEach((result, i) => {
+        const itemId = albumIds[i];
+        if (result.status === 'fulfilled') {
+          // parentItemId = albumId so the registry groups tracks under their album
+          tracks.push(...result.value.map((t) => ({ ...t, parentItemId: itemId })));
+          return;
         }
-        this.logger?.debug(`[BATCH] getTracksForItems albums batch → ${albumTracks.length} tracks`);
-      } catch (err) {
+        const err = result.reason;
         const msg =
           err instanceof ApiError
-            ? `Failed to batch fetch albums: ${err.message}`
-            : 'Error batch fetching albums';
+            ? `Failed to fetch album ${itemId}: ${err.message}`
+            : `Error processing album ${itemId}`;
         this.logger?.debug(
-          `[BATCH] getTracksForItems albums batch → ERROR: ${err instanceof Error ? err.message : String(err)}`,
+          `[BATCH] getTracksForItems album ${itemId} → ERROR: ${err instanceof Error ? err.message : String(err)}`,
         );
         errors.push(msg);
-      }
+        failedItems.push({ itemId, error: msg });
+      });
     }
 
     // Artists and playlists still fetched individually (no multi-item batch endpoint)
@@ -629,6 +639,7 @@ class SyncApiImpl implements SyncApi {
             `[BATCH] getTracksForItems ${itemType} ${itemId} → ERROR: ${err instanceof Error ? err.message : String(err)}`,
           );
           errors.push(msg);
+          failedItems.push({ itemId, error: msg });
         }
       }
     }
@@ -637,7 +648,7 @@ class SyncApiImpl implements SyncApi {
       `[BATCH] getTracksForItems DONE → ${tracks.length} total tracks, ${errors.length} errors in ${Date.now() - startTime}ms`,
     );
 
-    return { tracks, errors };
+    return { tracks, errors, failedItems };
   }
 
   async getItem(itemId: string): Promise<{ id: string; name: string; type: string } | null> {

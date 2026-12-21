@@ -24,6 +24,7 @@ import type {
   FilesystemType,
   LyricsMode,
   SyncError,
+  FetchFailure,
 } from './types';
 
 import path from 'path';
@@ -3007,6 +3008,7 @@ class SyncCoreImpl {
     },
     preloadedTracks?: Map<string, TrackInfo[]>,
     fs?: FileSystem,
+    preloadedFailures: FetchFailure[] = [],
   ): Promise<SyncDiffResult> {
     // Resolve options to get filesystemType for path sanitization
     const resolvedOptions = resolveSyncOptions({
@@ -3026,7 +3028,7 @@ class SyncCoreImpl {
 
     // AC-4: Use preloadedTracks when available; otherwise fetch from API
     let allServerTracks: TrackInfo[];
-    let fetchErrors: string[];
+    let failedItems: FetchFailure[];
 
     if (preloadedTracks && preloadedTracks.size > 0) {
       // Merge all preloaded tracks into a single array, grouped by parentItemId
@@ -3040,13 +3042,13 @@ class SyncCoreImpl {
       // preloaded cache — the cache may contain overlapping items (e.g. artist +
       // albumArtist + album + playlist all pointing to the same track pool).
       allServerTracks = deduplicateTracks(allServerTracks);
-      fetchErrors = [];
+      failedItems = preloadedFailures;
     } else {
       // Fetch all tracks in a single batched call — no N+1
       const result = await this.deps.api.getTracksForItems(Array.from(itemIds), itemTypes);
       // ORAIN-0709: deduplicate to prevent inflated counts when selection overlaps
       allServerTracks = deduplicateTracks(result.tracks);
-      fetchErrors = result.errors;
+      failedItems = result.failedItems ?? [];
     }
 
     // Group tracks by parentItemId for efficient diff per item
@@ -3070,15 +3072,8 @@ class SyncCoreImpl {
         }),
     );
 
-    // Build itemErrors from fetch errors
-    const itemErrors: { itemId: string; itemName: string; error: string }[] = fetchErrors
-      .filter((e) => e.includes('Failed to fetch'))
-      .map((e) => {
-        // Parse "Failed to fetch {type} {id}: {message}"
-        const typeMatch = e.match(/Failed to fetch (artist|album|playlist) (.+?):/);
-        const itemId = typeMatch ? typeMatch[2] : 'unknown';
-        return { itemId, itemName: itemId, error: e };
-      });
+    const itemErrors = failedItems.map((f) => ({ ...f, itemName: f.itemId }));
+    const failedItemIds = new Set(failedItems.map((f) => f.itemId));
 
     // Auto-detect serverRootPath from first fetch
     if (allServerTracks.length > 0) {
@@ -3355,8 +3350,9 @@ class SyncCoreImpl {
         }
       }
 
-      // Detect removed tracks: in synced DB for this item but not on server
-      for (const synced of syncedItemTracks) {
+      // Detect removed tracks: in synced DB for this item but not on server.
+      // An item that could not be fetched says nothing about what the server has.
+      for (const synced of failedItemIds.has(itemId) ? [] : syncedItemTracks) {
         if (!serverTracks.find((t) => t.id === synced.trackId)) {
           changes.push({
             trackId: synced.trackId,
@@ -4528,8 +4524,7 @@ export function createSyncCore(config: SyncConfig, deps?: Partial<SyncDependenci
     removeItems: (itemIds, itemTypes, destinationPath) =>
       core.removeItems(itemIds, itemTypes, destinationPath),
     testConnection: () => core.testConnection(),
-    analyzeDiff: (itemIds, itemTypes, destinationPath, options, preloadedTracks, fs) =>
-      core.analyzeDiff(itemIds, itemTypes, destinationPath, options, preloadedTracks, fs),
+    analyzeDiff: (...args) => core.analyzeDiff(...args),
   };
 }
 
@@ -4568,6 +4563,7 @@ export interface SyncCore {
     },
     preloadedTracks?: Map<string, TrackInfo[]>,
     fs?: FileSystem,
+    preloadedFailures?: FetchFailure[],
   ): Promise<SyncDiffResult>;
 }
 
