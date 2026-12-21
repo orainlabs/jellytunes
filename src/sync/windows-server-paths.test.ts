@@ -307,6 +307,15 @@ describe.each([
     expect(files()).toEqual(['01 - Intro.lrc', '01 - Intro.mp3', 'Mix.m3u8', ...IN_FOLDERS]);
   });
 
+  it('removes its flat copy but keeps lyrics the user put beside it', async () => {
+    await oldReleaseSyncs(ext, convert);
+    put('01 - Intro.lrc', 'their own lyrics');
+
+    await sync(tracks(ext, 'this release'), convert);
+
+    expect(files()).toEqual(['01 - Intro.lrc', 'Mix.m3u8', ...IN_FOLDERS]);
+  });
+
   it('keeps the flat file while a track still could not move', async () => {
     await oldReleaseSyncs(ext, convert);
     put(IN_FOLDERS[0], 'my own intro');
