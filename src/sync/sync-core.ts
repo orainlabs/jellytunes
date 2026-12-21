@@ -985,6 +985,8 @@ class SyncCoreImpl {
 
       // Phase 4: Cleanup
       await this.runCleanupPhase(input.itemIds, input.itemTypes, input.destinationPath, options);
+      // After the playlists are rewritten, so only real references protect a file.
+      await this.removeLeftoverFlatCopies(input.destinationPath);
 
       // AC-1: When switching FROM companion mode, remove stale cover.jpg files.
       // Uses companionDirsSnapshot captured before the sync loop mutated DB records.
@@ -3608,6 +3610,55 @@ class SyncCoreImpl {
       (r) => r.writtenSize == null || r.writtenSize === size,
     );
     return matching.length === 1 && matching[0].trackId === rec.trackId;
+  }
+
+  /**
+   * Older releases wrote every track of a Windows server into the root, so
+   * several records could name one file there. Once no record points at it any
+   * more, remove it and its .lrc if they are still what a sync wrote.
+   */
+  private async removeLeftoverFlatCopies(destinationPath: string): Promise<void> {
+    const shared = new Map<string, SyncedTrackRecord[]>();
+    for (const rec of this.runRecords) {
+      if (!isWindowsServerPath(rec.serverPath ?? '')) continue;
+      const target = normalizeOwnedPath(rec.destinationPath);
+      shared.set(target, this.recordsAtSamePath(rec));
+    }
+    for (const [target, records] of shared) {
+      if (records.length < 2) shared.delete(target);
+    }
+    if (shared.size === 0) return;
+
+    try {
+      const current = await this.loadOwnedRecords(destinationPath);
+      const referenced = await this.getM3u8ReferencedPaths(destinationPath);
+      const root = `${normalizeOwnedPath(destinationPath).replace(/\/+$/, '')}/`;
+      for (const [target, records] of shared) {
+        if (current.has(target) || !target.startsWith(root)) continue;
+        if (referenced.has(target.slice(root.length))) continue;
+
+        if (await this.deps.fs.exists(target)) {
+          const { size } = await this.deps.fs.stat(target);
+          const ours =
+            records.every((r) => r.writtenSize == null) ||
+            records.some((r) => r.writtenSize === size);
+          if (!ours) continue; // changed since a sync wrote it: the user's now
+          await this.deps.fs.unlink(target);
+        }
+
+        const lrcPath = target.replace(/\.[^.]+$/, '.lrc');
+        if (!(await this.deps.fs.exists(lrcPath))) continue;
+        const { size } = await this.deps.fs.stat(lrcPath);
+        if (records.some((r) => r.lrcWrittenSize === size)) await this.deps.fs.unlink(lrcPath);
+      }
+    } catch (error) {
+      // Whatever could not be checked or removed stays on the device.
+      this.log.warn(
+        `Old copies left in the destination root: ${scrubPath(
+          error instanceof Error ? error.message : 'unknown error',
+        )}`,
+      );
+    }
   }
 
   private notePending(trackId: string, sizes: { lrc?: number; cover?: number }): void {

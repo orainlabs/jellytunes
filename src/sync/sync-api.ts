@@ -1075,12 +1075,16 @@ export function detectServerRootPath(tracks: TrackInfo[]): string {
   // For each track, compute the candidate server prefix by dropping the last 4
   // path components: filename + album_dir + artist_dir + library_name.
   // e.g. /mediamusic/lib/lib/Ace/Album/track.mp3 → /mediamusic/lib/
+  // A Windows server's library may start at the drive or share itself; the root
+  // never goes above that, or "D:" or the share name would become a folder.
   const candidates = paths.map((p) => {
+    const volume = p.match(/^(?:[A-Za-z]:\/|\/\/[^/]+\/[^/]+\/)/)?.[0] ?? '';
     const parts = p.split('/'); // ['', 'mediamusic', 'lib', 'lib', 'Ace', 'Album', 'track.mp3']
-    if (parts.length < 5) return ''; // path too shallow to infer root
+    if (parts.length < 5) return volume; // path too shallow to infer root
     const prefixParts = parts.slice(0, -4); // ['', 'mediamusic', 'lib']
     const prefix = prefixParts.join('/');
-    return prefix.endsWith('/') ? prefix : prefix + '/';
+    const root = prefix.endsWith('/') ? prefix : prefix + '/';
+    return root.length < volume.length ? volume : root;
   });
 
   // Filter out shallow paths (< 5 components) — they can't infer a root.

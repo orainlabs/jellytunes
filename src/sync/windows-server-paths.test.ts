@@ -62,7 +62,7 @@ import {
   updateSyncedTrackSizes,
 } from '../main/database';
 import { createTestSyncCore, type SyncCore } from './sync-core';
-import { createMockApiClient, toPosixServerPath } from './sync-api';
+import { createMockApiClient, detectServerRootPath, toPosixServerPath } from './sync-api';
 import { createMockConverter, createNodeFileSystem } from './sync-files';
 import type { ItemType, SyncConfig, TrackInfo } from './types';
 
@@ -198,6 +198,39 @@ describe('server on Windows: a clean device', () => {
   });
 });
 
+describe('server on Windows: library at the drive or share root', () => {
+  const rootOf = (...paths: string[]): string =>
+    detectServerRootPath(
+      paths.map((p, i) => ({ id: `${i}`, name: 'x', format: 'flac', path: toPosixServerPath(p) })),
+    );
+
+  it.each([
+    ['a drive-root library', ['D:\\Artist\\Album\\t.flac'], 'D:/'],
+    ['a share-root library', ['\\\\nas\\share\\Artist\\Album\\t.flac'], '//nas/share/'],
+    ['a loose album on a share', ['\\\\nas\\share\\Album\\t.flac'], '//nas/share/'],
+    // Mixed depths share the drive: D:/Music/A/B/t stays under Music/, D:/A/B/t under A/.
+    ['mixed depths on one drive', ['D:\\Music\\A\\B\\t.flac', 'D:\\A\\B\\t.flac'], 'D:/'],
+  ])('takes the drive or share as the root of %s', (_name, paths, expected) => {
+    expect(rootOf(...paths)).toBe(expected);
+  });
+
+  it('still detects nothing for a shallow POSIX path', () => {
+    expect(rootOf('/music/Album/t.flac')).toBe('');
+  });
+});
+
+describe('server on Windows: a library at the drive root', () => {
+  it('writes Artist/Album folders, not a "D_" folder', async () => {
+    const atRoot = tracks('mp3', 'this release').map(
+      (t) => ({ ...t, path: t.path.replace('D:/Music/', 'D:/') }) as TrackInfo,
+    );
+
+    await sync(atRoot, false);
+
+    expect(files()).toEqual(['Artist/One/01 - Intro.mp3', 'Artist/Two/01 - Intro.mp3', 'Mix.m3u8']);
+  });
+});
+
 describe('server on Windows: a flat copy of a single track', () => {
   it('is moved into its folder without a download', async () => {
     const [one] = tracks('mp3', 'old release');
@@ -249,6 +282,51 @@ describe.each([
     expect(result.tracksKeptExisting).toBe(2);
   });
 
+  it('leaves no stray copy or .lrc of its own at the root', async () => {
+    await oldReleaseSyncs(ext, convert);
+    const lrc = '[00:01.00] written by a sync';
+    put('01 - Intro.lrc', lrc);
+    for (const id of ALBUMS) {
+      updateSyncedTrackSizes(dest, id, { lrcWrittenSize: Buffer.byteLength(lrc) });
+    }
+
+    await sync(tracks(ext, 'this release'), convert);
+
+    expect(files()).toEqual(['Mix.m3u8', ...IN_FOLDERS]);
+  });
+
+  it("keeps the user's own file and .lrc under the flat name", async () => {
+    await oldReleaseSyncs(ext, convert);
+    put('01 - Intro.mp3', 'the user replaced it with their own');
+    put('01 - Intro.lrc', 'their own lyrics');
+
+    await sync(tracks(ext, 'this release'), convert);
+
+    expect(read('01 - Intro.mp3').toString()).toBe('the user replaced it with their own');
+    expect(read('01 - Intro.lrc').toString()).toBe('their own lyrics');
+    expect(files()).toEqual(['01 - Intro.lrc', '01 - Intro.mp3', 'Mix.m3u8', ...IN_FOLDERS]);
+  });
+
+  it('keeps the flat file while a track still could not move', async () => {
+    await oldReleaseSyncs(ext, convert);
+    put(IN_FOLDERS[0], 'my own intro');
+    put(IN_FOLDERS[1], 'my other intro');
+
+    await sync(tracks(ext, 'this release'), convert);
+
+    expect(files()).toContain('01 - Intro.mp3');
+  });
+
+  it('keeps the flat file a playlist of the user names', async () => {
+    await oldReleaseSyncs(ext, convert);
+    put('Mine.m3u8', '#EXTM3U\n01 - Intro.mp3\n');
+    for (const id of ALBUMS) updateSyncedTrackSizes(dest, id, { writtenSize: null });
+
+    await sync(tracks(ext, 'this release'), convert);
+
+    expect(files()).toContain('01 - Intro.mp3');
+  });
+
   it('does the same when the records have no written sizes (0.7.2)', async () => {
     await oldReleaseSyncs(ext, convert);
     for (const id of ALBUMS) updateSyncedTrackSizes(dest, id, { writtenSize: null });
@@ -258,6 +336,7 @@ describe.each([
     for (const [i, album] of ALBUMS.entries()) {
       expect(read(IN_FOLDERS[i]).equals(audioOf(album)), `audio of ${album}`).toBe(true);
     }
+    expect(files()).toEqual(['Mix.m3u8', ...IN_FOLDERS]);
   });
 
   it('shows the moves in the preview', async () => {
