@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const ALPHA = 'music/Test Artist A/Album Alpha';
@@ -27,7 +27,9 @@ export const userFilePaths: string[] = Object.keys(USER_FILES).sort();
 
 export function seedUserFiles(root: string): void {
   for (const [rel, content] of Object.entries(USER_FILES)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    const dir = dirname(join(root, rel));
+    // The destination may be a drive root, which Windows refuses to mkdir.
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     writeFileSync(join(root, rel), content);
   }
 }
