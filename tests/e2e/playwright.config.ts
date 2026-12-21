@@ -30,16 +30,18 @@ export default defineConfig({
   // version per job, and a local run without --project starts both. With
   // distinct compose project names (`name:` in each compose file) they coexist
   // on 8096 / 8097. `reuseExistingServer` makes an already-running one a no-op.
-  webServer: SERVERS.filter((s) => selected.length === 0 || selected.includes(s.project)).map(
-    (s) => ({
-      command: `docker compose -f docker-compose.${s.version}.yml up --wait`,
-      url: `http://127.0.0.1:${s.port}/System/Info/Public`,
-      reuseExistingServer: true,
-      timeout: 120_000,
-      stdout: 'pipe' as const,
-      stderr: 'pipe' as const,
-    }),
-  ),
+  // E2E_EXTERNAL_SERVER: the server is already running without Docker (the Windows runner).
+  webServer: SERVERS.filter(
+    (s) =>
+      !process.env.E2E_EXTERNAL_SERVER && (selected.length === 0 || selected.includes(s.project)),
+  ).map((s) => ({
+    command: `docker compose -f docker-compose.${s.version}.yml up --wait`,
+    url: `http://127.0.0.1:${s.port}/System/Info/Public`,
+    reuseExistingServer: true,
+    timeout: 120_000,
+    stdout: 'pipe' as const,
+    stderr: 'pipe' as const,
+  })),
   projects: SERVERS.map((s) => ({
     name: s.project,
     use: {

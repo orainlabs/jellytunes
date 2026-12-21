@@ -13,6 +13,11 @@ export async function stubFolderPicker(app: ElectronApplication, folder: string)
   }, folder);
 }
 
+/** The sidebar entry of a destination. Backslashes must be escaped inside a CSS string. */
+export function deviceSelector(path: string): string {
+  return `[data-testid="device-item"][data-device-path="${path.replace(/[\\"]/g, '\\$&')}"]`;
+}
+
 export async function addDestination(
   page: Page,
   app: ElectronApplication,
@@ -20,7 +25,7 @@ export async function addDestination(
 ): Promise<void> {
   await stubFolderPicker(app, folder);
   await page.getByTestId('add-folder-button').click();
-  const entry = page.locator(`[data-testid="device-item"][data-device-path="${folder}"]`);
+  const entry = page.locator(deviceSelector(folder));
   await entry.waitFor({ state: 'visible', timeout: 15_000 });
   await entry.click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
@@ -66,7 +71,7 @@ export async function confirmSyncFromPreview(
   devicePath: string,
   expected: PreviewExpectation,
 ): Promise<void> {
-  await page.locator(`[data-testid="device-item"][data-device-path="${devicePath}"]`).click();
+  await page.locator(deviceSelector(devicePath)).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 
   await page.getByTestId('sync-button').click();

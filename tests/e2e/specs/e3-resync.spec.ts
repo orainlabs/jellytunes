@@ -1,7 +1,13 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, login } from '../support/app';
-import { addDestination, dismissSyncSuccessModal, listTree, selectAlbum } from '../support/actions';
+import {
+  addDestination,
+  dismissSyncSuccessModal,
+  listTree,
+  selectAlbum,
+  deviceSelector,
+} from '../support/actions';
 
 const library = JSON.parse(
   readFileSync(join(__dirname, '..', 'fixtures', 'library.json'), 'utf8'),
@@ -18,7 +24,7 @@ test('E3: re-syncing the same selection copies nothing and leaves files untouche
   await selectAlbum(page, 'Album Alpha');
 
   // Click on the device again to return to device sync panel with selections
-  await page.locator(`[data-testid="device-item"][data-device-path="${destDir}"]`).click();
+  await page.locator(deviceSelector(destDir)).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 
   // First sync

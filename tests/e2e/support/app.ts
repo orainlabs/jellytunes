@@ -9,17 +9,27 @@ import {
 } from '@playwright/test';
 import { assertServerMajor, readServerConfig, type ServerConfig } from './server';
 
-/** Starts the built app with all of its state under `userDataDir`. */
-export function launchApp(userDataDir: string): Promise<ElectronApplication> {
-  return electron.launch({
+/**
+ * How to start the app: the built `dist/` by default, or the installed
+ * executable named by `JT_E2E_APP` (the packaged check in CI).
+ */
+export function launchOptions(userDataDir: string, env: NodeJS.ProcessEnv = process.env) {
+  const executablePath = env.JT_E2E_APP;
+  return {
+    ...(executablePath ? { executablePath } : {}),
     args: [
-      join(__dirname, '..', '..', '..', 'dist', 'main', 'index.js'),
+      ...(executablePath ? [] : [join(__dirname, '..', '..', '..', 'dist', 'main', 'index.js')]),
       `--user-data-dir=${userDataDir}`,
       // GitHub's Linux runners cannot set up Chromium's SUID sandbox.
-      ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : []),
+      ...(process.platform === 'linux' && env.CI ? ['--no-sandbox'] : []),
     ],
-    env: { ...process.env, NODE_ENV: 'test' },
-  });
+    env: { ...env, NODE_ENV: 'test' },
+  };
+}
+
+/** Starts the app with all of its state under `userDataDir`. */
+export function launchApp(userDataDir: string): Promise<ElectronApplication> {
+  return electron.launch(launchOptions(userDataDir) as Parameters<typeof electron.launch>[0]);
 }
 
 interface AppFixtures {
