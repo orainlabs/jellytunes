@@ -1,0 +1,115 @@
+name: Packaged app (macOS)
+
+# The installed app against a real Jellyfin on macos-latest (arm64).
+# Advisory: not part of `pr-gate`.
+on:
+  pull_request:
+    branches: ['**']
+    paths:
+      - 'src/sync/**'
+      - 'src/main/**'
+      - 'tests/e2e/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/packaged-macos.yml'
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaged-macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  packaged:
+    name: packaged (macOS, ${{ matrix.fs }})
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        fs: [fat32, exfat]
+    env:
+      JELLYFIN_ARCHIVE_URL: https://repo.jellyfin.org/files/server/macos/stable/v12.4/arm64/jellyfin_12.4-arm64.tar.xz
+      JELLYFIN_ARCHIVE_SHA256: c107d4e0d85e8ba12924c9114d2a8ad43e9d83540a67923dbef788b93311fe2d
+      FFMPEG_URL: https://repo.jellyfin.org/files/ffmpeg/macos/7.x/7.1.4-3/arm64/jellyfin-ffmpeg_7.1.4-3_portable_macarm64-gpl.tar.xz
+      FFMPEG_SHA256: 99d689816a41075574928a0b3059101fd454fc58f465c99105a73b5c415ac86d
+      E2E_EXTERNAL_SERVER: '1'
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093
+        with:
+          version: 10
+      - uses: actions/setup-node@0355742c943ddb13ca8a6b700f824231caa91e75
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - uses: actions/setup-python@c8813ba1bc76ebf779b911ad8ffccbf2e449cb48
+        with:
+          python-version: '3.11'
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build and install from the dmg
+        run: |
+          pnpm build
+          pnpm exec electron-builder --mac --arm64 --publish never
+          hdiutil attach release/*.dmg -nobrowse -mountpoint "$RUNNER_TEMP/dmg"
+          cp -R "$RUNNER_TEMP/dmg/JellyTunes.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          app=/Applications/JellyTunes.app/Contents/MacOS/JellyTunes
+          test -x "$app"
+          echo "JT_E2E_APP=$app" >> "$GITHUB_ENV"
+
+      - name: Create the drive
+        run: ./tests/e2e/macos/virtual-disk.sh ${{ matrix.fs }}
+
+      - name: Download Jellyfin
+        run: |
+          fetch() {
+            curl -fsSL -o "$RUNNER_TEMP/$1.tar.xz" "$2"
+            echo "$3  $RUNNER_TEMP/$1.tar.xz" | shasum -a 256 -c -
+            mkdir "$RUNNER_TEMP/$1"
+            tar -xf "$RUNNER_TEMP/$1.tar.xz" -C "$RUNNER_TEMP/$1"
+          }
+          fetch server "$JELLYFIN_ARCHIVE_URL" "$JELLYFIN_ARCHIVE_SHA256"
+          fetch ffmpeg "$FFMPEG_URL" "$FFMPEG_SHA256"
+          node tests/e2e/fixtures/generate.mjs
+
+      # One step: a background server does not outlive the step that starts it.
+      - name: Provision Jellyfin and run the specs on the installed app
+        env:
+          JELLYFIN_VERSION: '12.4'
+          JELLYFIN_MUSIC_PATH: ${{ github.workspace }}/tests/e2e/fixtures/music
+          FS: ${{ matrix.fs }}
+        run: |
+          "$RUNNER_TEMP/server/jellyfin/jellyfin" --datadir "$RUNNER_TEMP/jf-data" --nowebclient \
+            --ffmpeg "$RUNNER_TEMP/ffmpeg/ffmpeg" > "$RUNNER_TEMP/jellyfin.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true; tail -60 "$RUNNER_TEMP/jellyfin.log"' EXIT
+          node tests/e2e/docker/provision.mjs
+          run=0
+          run_specs() {
+            pnpm exec playwright test --config tests/e2e/playwright.config.ts "$1" --project=jellyfin-12.4
+            # Each run writes its own report; keep them all for the upload.
+            run=$((run + 1))
+            cp -R tests/e2e/.artifacts "$RUNNER_TEMP/artifacts-$run" || true
+          }
+          volume="/Volumes/JT$(echo "$FS" | tr '[:lower:]' '[:upper:]')"
+          # e13: MP3 conversion, playlist, resync copies nothing, user files untouched, no temp files.
+          JT_E2E_DEST="$volume" run_specs e13-user-files
+          mkdir "$volume/sub"
+          JT_E2E_DEST_PARENT="$volume/sub" run_specs e13-user-files
+
+      - name: Upload report (on failure)
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: packaged-macos-report-${{ matrix.fs }}
+          path: |
+            tests/e2e/report
+            tests/e2e/.artifacts
+            ${{ runner.temp }}/artifacts-*
+          retention-days: 7
