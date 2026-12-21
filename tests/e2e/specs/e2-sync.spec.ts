@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, login } from '../support/app';
-import { addDestination, listTree, selectAlbum } from '../support/actions';
+import { addDestination, listTree, selectAlbum, deviceEntry } from '../support/actions';
 
 const library = JSON.parse(
   readFileSync(join(__dirname, '..', 'fixtures', 'library.json'), 'utf8'),
@@ -20,7 +20,7 @@ test('E2: syncing an album writes the expected tree to the destination', async (
   await selectAlbum(page, 'Album Alpha');
 
   // Click on the device again to return to device sync panel with selections
-  await page.locator(`[data-testid="device-item"][data-device-path="${destDir}"]`).click();
+  await deviceEntry(page, destDir).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 
   // Click sync button to open preview

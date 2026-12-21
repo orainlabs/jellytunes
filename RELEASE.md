@@ -65,6 +65,16 @@ These are not automated on purpose:
 
 - **Watch `SNAPCRAFT_STORE_CREDENTIALS`** (a secret of the `release` environment): it's channel-scoped and expires (1 year by default, generated via `snapcraft export-login --channels=beta,candidate,stable -`). If a release goes green but nothing shows up in the Snap Store, this is the first thing to check.
 
+## What CI cannot check
+
+The packaged check (`packaged-windows.yml`) installs the app on Windows and syncs to a virtual
+FAT32 and exFAT disk. A virtual disk is not a USB drive, so it does not cover these. Try them by hand
+when that part of the code changes:
+
+- A real USB drive appears in the device list.
+- Pulling the drive out during a sync.
+- The SmartScreen prompt on the installer.
+
 ## Reference
 
 | File                            | Role                                                          |

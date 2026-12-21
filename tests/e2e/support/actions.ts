@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 
 /**
  * Playwright cannot drive native OS dialogs, so we replace the main-process
@@ -13,6 +13,19 @@ export async function stubFolderPicker(app: ElectronApplication, folder: string)
   }, folder);
 }
 
+/** The sidebar entry of a destination. Backslashes must be escaped inside a CSS string. */
+export function deviceSelector(path: string): string {
+  return `[data-testid="device-item"][data-device-path="${path.replace(/[\\"]/g, '\\$&')}"]`;
+}
+
+/**
+ * The sidebar entry for a destination. A drive the app detects that was also
+ * added as a folder is listed twice; both entries open the same destination.
+ */
+export function deviceEntry(page: Page, path: string): Locator {
+  return page.locator(deviceSelector(path)).first();
+}
+
 export async function addDestination(
   page: Page,
   app: ElectronApplication,
@@ -20,7 +33,7 @@ export async function addDestination(
 ): Promise<void> {
   await stubFolderPicker(app, folder);
   await page.getByTestId('add-folder-button').click();
-  const entry = page.locator(`[data-testid="device-item"][data-device-path="${folder}"]`);
+  const entry = deviceEntry(page, folder);
   await entry.waitFor({ state: 'visible', timeout: 15_000 });
   await entry.click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
@@ -66,7 +79,7 @@ export async function confirmSyncFromPreview(
   devicePath: string,
   expected: PreviewExpectation,
 ): Promise<void> {
-  await page.locator(`[data-testid="device-item"][data-device-path="${devicePath}"]`).click();
+  await deviceEntry(page, devicePath).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 
   await page.getByTestId('sync-button').click();
@@ -121,7 +134,8 @@ export function listTree(root: string): string[] {
   const walk = (dir: string, prefix: string): void => {
     const entries = readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
-      if (entry.name === '.DS_Store') continue;
+      // Finder's and Windows' own entries; the latter cannot be read at a drive root.
+      if (['.DS_Store', 'System Volume Information', '$RECYCLE.BIN'].includes(entry.name)) continue;
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) walk(join(dir, entry.name), rel);
       else out.push(rel);

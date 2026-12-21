@@ -95,7 +95,16 @@ async function addLibrary(token) {
     method: 'POST',
     token,
     body: {
-      LibraryOptions: { PathInfos: [{ Path: '/media/music' }], EnableRealtimeMonitor: false },
+      LibraryOptions: {
+        // No internet lookups: the fixtures carry their own tags, and MusicBrainz often answers 503.
+        TypeOptions: ['MusicArtist', 'MusicAlbum'].map((Type) => ({
+          Type,
+          MetadataFetchers: [],
+          ImageFetchers: [],
+        })),
+        PathInfos: [{ Path: process.env.JELLYFIN_MUSIC_PATH ?? '/media/music' }],
+        EnableRealtimeMonitor: false,
+      },
     },
   });
 }
@@ -185,6 +194,8 @@ const apiKey = await createApiKey(token);
 // the host port the compose file will expose — that's the address the test
 // runner will hit when it boots the final image.
 const FINAL_URL = (() => {
+  // A server without Docker has no port mapping: the URL it was provisioned on is the final one.
+  if (process.env.E2E_EXTERNAL_SERVER) return URL_BASE;
   if (!VERSION) return URL_BASE;
   if (VERSION === '10.11.11') return 'http://127.0.0.1:8096';
   if (VERSION === '12.4') return 'http://127.0.0.1:8097';

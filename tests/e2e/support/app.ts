@@ -9,17 +9,38 @@ import {
 } from '@playwright/test';
 import { assertServerMajor, readServerConfig, type ServerConfig } from './server';
 
-/** Starts the built app with all of its state under `userDataDir`. */
-export function launchApp(userDataDir: string): Promise<ElectronApplication> {
-  return electron.launch({
+/**
+ * How to start the app: the built `dist/` by default, or the installed
+ * executable named by `JT_E2E_APP` (the packaged check in CI).
+ */
+export function launchOptions(userDataDir: string, env: NodeJS.ProcessEnv = process.env) {
+  const executablePath = env.JT_E2E_APP;
+  return {
+    ...(executablePath ? { executablePath } : {}),
     args: [
-      join(__dirname, '..', '..', '..', 'dist', 'main', 'index.js'),
+      ...(executablePath ? [] : [join(__dirname, '..', '..', '..', 'dist', 'main', 'index.js')]),
       `--user-data-dir=${userDataDir}`,
       // GitHub's Linux runners cannot set up Chromium's SUID sandbox.
-      ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : []),
+      ...(process.platform === 'linux' && env.CI ? ['--no-sandbox'] : []),
     ],
-    env: { ...process.env, NODE_ENV: 'test' },
-  });
+    env: { ...env, NODE_ENV: 'test' },
+  };
+}
+
+/** Starts the app with all of its state under `userDataDir`. */
+export function launchApp(userDataDir: string): Promise<ElectronApplication> {
+  return electron.launch(launchOptions(userDataDir) as Parameters<typeof electron.launch>[0]);
+}
+
+/**
+ * The sync destination of a scenario. A temporary folder by default. The
+ * packaged check points it at a disk it created: `JT_E2E_DEST` is used as it is
+ * and never removed, `JT_E2E_DEST_PARENT` holds the temporary folder.
+ */
+export function destination(env: NodeJS.ProcessEnv = process.env) {
+  if (env.JT_E2E_DEST) return { dir: env.JT_E2E_DEST, temporary: false };
+  const parent = env.JT_E2E_DEST_PARENT || tmpdir();
+  return { dir: mkdtempSync(join(parent, 'jt-e2e-dest-')), temporary: true };
 }
 
 interface AppFixtures {
@@ -74,9 +95,9 @@ export const test = base.extend<
 
   // eslint-disable-next-line no-empty-pattern
   destDir: async ({}, use) => {
-    const dir = mkdtempSync(join(tmpdir(), 'jt-e2e-dest-'));
+    const { dir, temporary } = destination();
     await use(dir);
-    rmSync(dir, { recursive: true, force: true });
+    if (temporary) rmSync(dir, { recursive: true, force: true });
   },
 
   // Reads the per-version server config so each project's spec uses the
