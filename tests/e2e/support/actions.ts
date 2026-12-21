@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 
 /**
  * Playwright cannot drive native OS dialogs, so we replace the main-process
@@ -18,6 +18,14 @@ export function deviceSelector(path: string): string {
   return `[data-testid="device-item"][data-device-path="${path.replace(/[\\"]/g, '\\$&')}"]`;
 }
 
+/**
+ * The sidebar entry for a destination. A drive the app detects that was also
+ * added as a folder is listed twice; both entries open the same destination.
+ */
+export function deviceEntry(page: Page, path: string): Locator {
+  return page.locator(deviceSelector(path)).first();
+}
+
 export async function addDestination(
   page: Page,
   app: ElectronApplication,
@@ -25,7 +33,7 @@ export async function addDestination(
 ): Promise<void> {
   await stubFolderPicker(app, folder);
   await page.getByTestId('add-folder-button').click();
-  const entry = page.locator(deviceSelector(folder));
+  const entry = deviceEntry(page, folder);
   await entry.waitFor({ state: 'visible', timeout: 15_000 });
   await entry.click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
@@ -71,7 +79,7 @@ export async function confirmSyncFromPreview(
   devicePath: string,
   expected: PreviewExpectation,
 ): Promise<void> {
-  await page.locator(deviceSelector(devicePath)).click();
+  await deviceEntry(page, devicePath).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 
   await page.getByTestId('sync-button').click();

@@ -8,7 +8,7 @@ import {
   dismissSyncSuccessModal,
   listTree,
   selectAlbum,
-  deviceSelector,
+  deviceEntry,
 } from '../support/actions';
 
 /**
@@ -52,7 +52,7 @@ test('E4: the MP3 toggle converts FLAC sources to playable MP3', async ({
   await selectAlbum(page, 'Album Alpha');
 
   // Click on the device again to return to device sync panel with selections
-  await page.locator(deviceSelector(destDir)).click();
+  await deviceEntry(page, destDir).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 
   await page.getByTestId('mp3-toggle').click();

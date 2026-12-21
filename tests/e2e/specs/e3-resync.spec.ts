@@ -6,7 +6,7 @@ import {
   dismissSyncSuccessModal,
   listTree,
   selectAlbum,
-  deviceSelector,
+  deviceEntry,
 } from '../support/actions';
 
 const library = JSON.parse(
@@ -24,7 +24,7 @@ test('E3: re-syncing the same selection copies nothing and leaves files untouche
   await selectAlbum(page, 'Album Alpha');
 
   // Click on the device again to return to device sync panel with selections
-  await page.locator(deviceSelector(destDir)).click();
+  await deviceEntry(page, destDir).click();
   await page.getByTestId('sync-panel').waitFor({ state: 'visible', timeout: 15_000 });
 
   // First sync
