@@ -171,10 +171,12 @@ test('E13: the user’s own files at the destination survive sync, resync and re
       await modal.getByRole('button', { name: 'Remove and delete files' }).click();
 
       await expect(modal).toBeHidden({ timeout: 60_000 });
+      // The dialog closes before the files are deleted: wait for the files.
+      await expect
+        .poll(() => listTree(destDir), { timeout: 60_000 })
+        .toEqual(tree(ALPHA_THREE));
       await expect(entries).toHaveCount(entriesAfter);
       await expect(page.getByText('Some files were not removed')).toHaveCount(0);
-
-      expect(listTree(destDir)).toEqual(tree(ALPHA_THREE));
       expect(hashTree(destDir, [ALPHA_THREE])).toEqual(edited);
       expect(existsSync(join(destDir, DELTA))).toBe(false);
       expect(existsSync(join(destDir, 'music/Various Artists'))).toBe(false);
