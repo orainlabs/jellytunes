@@ -150,13 +150,6 @@ export function initDatabase(): void {
     db.exec('ALTER TABLE synced_tracks ADD COLUMN server_root_path TEXT');
   }
 
-  // Migration: set cover_art_mode = 'embed' for existing records (Phase 1 bug fix)
-  try {
-    db.exec("UPDATE synced_tracks SET cover_art_mode = 'embed' WHERE cover_art_mode = 'off'");
-  } catch {
-    /* ignore */
-  }
-
   // Migration: add lyrics_mode column for tracking lyrics sync mode per track
   if (!columnExists(db, 'synced_tracks', 'lyrics_mode')) {
     db.exec("ALTER TABLE synced_tracks ADD COLUMN lyrics_mode TEXT NOT NULL DEFAULT 'off'");
