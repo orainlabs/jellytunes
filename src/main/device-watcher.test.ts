@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock electron-log
 vi.mock('electron-log', () => ({
@@ -372,6 +372,44 @@ describe('Device Watcher (event-based)', () => {
       expect(removeRegistrations).toHaveLength(1);
 
       stopDeviceWatcher();
+    });
+  });
+
+  describe('shutdownDeviceWatcher', () => {
+    // Shutdown is permanent, so each test gets its own module instance.
+    beforeEach(() => vi.resetModules());
+    afterEach(() => vi.resetModules());
+
+    // Quitting right after launch: the window's did-finish-load can arrive after
+    // before-quit. A watcher started then keeps a native thread running and the
+    // process never exits.
+    it('refuses to start the watcher once the app is quitting', async () => {
+      const mockListUsbDevices = vi.fn().mockResolvedValue([]);
+      const { startDeviceWatcher, shutdownDeviceWatcher } = await import('./device-watcher');
+
+      shutdownDeviceWatcher();
+      await startDeviceWatcher(mockWindow as any, mockListUsbDevices, false);
+
+      expect(mockUsbDetection.startMonitoring).not.toHaveBeenCalled();
+      expect(mockListUsbDevices).not.toHaveBeenCalled();
+    });
+
+    it('cancels a start that is still in flight', async () => {
+      let releaseSeed: (devices: never[]) => void = () => {};
+      const mockListUsbDevices = vi.fn().mockReturnValue(
+        new Promise<never[]>((resolve) => {
+          releaseSeed = resolve;
+        }),
+      );
+      const { startDeviceWatcher, shutdownDeviceWatcher } = await import('./device-watcher');
+
+      const start = startDeviceWatcher(mockWindow as any, mockListUsbDevices, false);
+      await vi.waitFor(() => expect(mockListUsbDevices).toHaveBeenCalled());
+      shutdownDeviceWatcher();
+      releaseSeed([]);
+      await start;
+
+      expect(mockUsbDetection.startMonitoring).not.toHaveBeenCalled();
     });
   });
 

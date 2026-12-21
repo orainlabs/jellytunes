@@ -190,7 +190,7 @@ let mainWindow: BrowserWindow | null = null;
 const volumeLogState: VolumeLogState = { lastDeviceKeys: null, errorLogged: { logged: false } };
 
 // Import device watcher
-import { startDeviceWatcher, stopDeviceWatcher } from './device-watcher';
+import { startDeviceWatcher, shutdownDeviceWatcher } from './device-watcher';
 
 interface UsbDevice {
   device: string;
@@ -1763,7 +1763,7 @@ app.on('window-all-closed', () => {
   }
 });
 app.on('before-quit', () => {
-  stopDeviceWatcher();
+  shutdownDeviceWatcher();
   // ORAIN-0761 AC2: reap the persistent PowerShell process on app exit so
   // we don't leak a powershell.exe after the app shuts down. No-op on
   // darwin / linux (the runner never spawned there).

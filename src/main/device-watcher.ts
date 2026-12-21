@@ -40,6 +40,9 @@ let initialMountpointPaths = new Set<string>();
 // in-flight start without affecting the new generation.
 let watcherGeneration = 0;
 
+// Set for good when the app quits. No cancel path exists for a quit.
+let shutDown = false;
+
 // Polling backup state (runs alongside usb-detection to detect mount/unmount without disconnect)
 const POLL_INTERVAL_MS = 15000;
 // ORAIN-0591: longer polling interval under snap — the `usb-detection` native
@@ -93,6 +96,8 @@ export async function startDeviceWatcher(
   listUsbDevices: () => Promise<UsbDevice[]>,
   isSnap: boolean,
 ): Promise<void> {
+  if (shutDown) return;
+
   // Guard against double-start
   if (monitoringActive) stopDeviceWatcher();
 
@@ -321,6 +326,14 @@ function startFallbackPollingWatcher(
       }
     }, intervalMs);
   });
+}
+
+// For app quit. `did-finish-load` can arrive after `before-quit`, and a watcher
+// started then keeps a native usb-detection thread running, so the process
+// never exits.
+export function shutdownDeviceWatcher(): void {
+  shutDown = true;
+  stopDeviceWatcher();
 }
 
 export function stopDeviceWatcher(): void {
