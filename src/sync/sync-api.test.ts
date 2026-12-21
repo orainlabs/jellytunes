@@ -29,6 +29,36 @@ function makeTrackItem(overrides: Partial<JellyfinTrackItem> = {}): JellyfinTrac
 }
 
 describe('sync-api', () => {
+  describe('server paths', () => {
+    const pathOf = async (serverPath: string): Promise<string | undefined> => {
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            Items: [makeTrackItem({ MediaSources: [{ Path: serverPath, Container: 'flac' }] })],
+          }),
+      });
+      const api = createApiClient({
+        baseUrl: 'https://jellyfin.test',
+        apiKey: 'test-key',
+        userId: 'user-1',
+        fetch: mockFetch,
+      });
+      return (await api.getAlbumTracks('album-1'))[0].path;
+    };
+
+    it.each([
+      ['D:\\Music\\Artist\\Album\\t.flac', 'D:/Music/Artist/Album/t.flac'],
+      ['\\\\nas\\share\\Music\\Artist\\Album\\t.flac', '//nas/share/Music/Artist/Album/t.flac'],
+    ])('turns the Windows server path %s into forward slashes', async (from, to) => {
+      expect(await pathOf(from)).toBe(to);
+    });
+
+    it('leaves a POSIX path alone, including a backslash that is part of a name', async () => {
+      expect(await pathOf('/music/AC\\DC/Album/t.flac')).toBe('/music/AC\\DC/Album/t.flac');
+    });
+  });
+
   describe('trackItemToInfo (via getAlbumTracks)', () => {
     it('maps item.Album to the album field', async () => {
       const mockFetch = vi.fn().mockResolvedValue({

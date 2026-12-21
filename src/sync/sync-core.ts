@@ -56,7 +56,14 @@ import {
   type SyncedTrackRecord,
 } from '../main/database';
 
-import { createApiClient, ApiError, type SyncApi, detectServerRootPath } from './sync-api';
+import {
+  createApiClient,
+  ApiError,
+  type SyncApi,
+  detectServerRootPath,
+  isWindowsServerPath,
+  toPosixServerPath,
+} from './sync-api';
 
 import {
   createNodeFileSystem,
@@ -660,6 +667,11 @@ function normalizeOwnedPath(p: string): string {
   return p.replace(/\\/g, '/');
 }
 
+/** File name as FAT and NTFS compare it. */
+function fileNameKey(p: string): string {
+  return path.posix.basename(normalizeOwnedPath(p)).toLowerCase();
+}
+
 /**
  * SyncCore implementation
  */
@@ -978,6 +990,8 @@ class SyncCoreImpl {
 
       // Phase 4: Cleanup
       await this.runCleanupPhase(input.itemIds, input.itemTypes, input.destinationPath, options);
+      // After the playlists are rewritten, so only real references protect a file.
+      await this.removeLeftoverFlatCopies(input.destinationPath);
 
       // AC-1: When switching FROM companion mode, remove stale cover.jpg files.
       // Uses companionDirsSnapshot captured before the sync loop mutated DB records.
@@ -1460,6 +1474,27 @@ class SyncCoreImpl {
     const coverArtChanged = syncedRecord.coverArtMode !== coverArtMode;
     const pathChanged = syncedRecord.destinationPath !== outputPath;
 
+    const sharesFlatPath = this.sharesFlatName(syncedRecord, destinationPath);
+    // Flat copies of a Windows server: same-named tracks were written over one
+    // file, and nothing on record says whose audio it holds now (not even the
+    // size, after a conversion or an interrupted sync). Never rename it.
+    if (pathChanged && sharesFlatPath) {
+      return this.copyOrConvertTrack(
+        track,
+        path.dirname(outputPath),
+        outputPath,
+        path.basename(outputPath),
+        encodedBitrate !== null,
+        coverArtMode,
+        itemId,
+        currentHash,
+        encodedBitrate,
+        destinationPath,
+        trackMeta,
+        options,
+      );
+    }
+
     // The file changed after we wrote it (the user edited or replaced it): it is
     // theirs now. Never retag, move, re-encode or overwrite it.
     if (await this.recordFileModified(syncedRecord)) {
@@ -1542,7 +1577,11 @@ class SyncCoreImpl {
             const stripExt = (p: string): string => p.slice(0, p.length - path.extname(p).length);
             const oldLrc = `${stripExt(syncedRecord.destinationPath)}.lrc`;
             const newLrc = `${stripExt(outputPath)}.lrc`;
-            if ((await this.deps.fs.exists(oldLrc)) && !(await this.deps.fs.exists(newLrc))) {
+            if (
+              !sharesFlatPath &&
+              (await this.deps.fs.exists(oldLrc)) &&
+              !(await this.deps.fs.exists(newLrc))
+            ) {
               try {
                 await this.deps.fs.rename(oldLrc, newLrc);
               } catch {
@@ -3102,12 +3141,15 @@ class SyncCoreImpl {
           // cover art). Mark as unchanged to prevent false path_changed on v1→v2 migration.
           // Once the track is re-synced with v2 code, a proper serverRootPath is stored
           // and path comparison resumes correctly.
-          if (synced.serverRootPath === null) {
+          // Records of a Windows server from before its paths were understood
+          // have no root either, and their files do move.
+          const windowsRecord = isWindowsServerPath(synced.serverPath ?? '');
+          if (synced.serverRootPath === null && !windowsRecord) {
             changes.push({ trackId: track.id, trackName: track.name, changeType: 'unchanged' });
             totalUnchanged++;
           } else {
-            const rootPathForDiff = synced.serverRootPath;
-            const serverPathForDiff = synced.serverPath ?? track.path;
+            const rootPathForDiff = synced.serverRootPath ?? this.serverRootPath;
+            const serverPathForDiff = toPosixServerPath(synced.serverPath ?? track.path);
             const outputDir = this.getOutputDir(
               { ...track, path: serverPathForDiff },
               destinationPath,
@@ -3499,6 +3541,8 @@ class SyncCoreImpl {
   private writtenThisRun = new Map<string, string>();
   private ownedRecordsCache: Map<string, SyncedTrackRecord> | null = null;
   private ownedByTrackId = new Map<string, SyncedTrackRecord>();
+  /** Every record of this device as the run started, several per path included. */
+  private runRecords: SyncedTrackRecord[] = [];
   private keptTracks = 0;
   /** Tracks whose file name was shortened to fit the path limit this run. */
   private shortenedTracks = new Set<string>();
@@ -3515,6 +3559,7 @@ class SyncCoreImpl {
       records.map((rec) => [normalizeOwnedPath(rec.destinationPath), rec]),
     );
     this.ownedByTrackId = new Map(records.map((rec) => [rec.trackId, rec]));
+    this.runRecords = records;
     this.coverSizesByDir = new Map();
     this.coverOfThisRun = new Map();
     this.pendingSizes = new Map();
@@ -3548,6 +3593,67 @@ class SyncCoreImpl {
     if (rec.writtenSize == null) return false;
     if (!(await this.deps.fs.exists(rec.destinationPath))) return false;
     return (await this.deps.fs.stat(rec.destinationPath)).size !== rec.writtenSize;
+  }
+
+  /** A record of a Windows server's track whose file sits in the destination root. */
+  private isFlatWindowsRecord(rec: SyncedTrackRecord, destinationPath: string): boolean {
+    const root = normalizeOwnedPath(destinationPath).replace(/\/+$/, '');
+    return (
+      isWindowsServerPath(rec.serverPath ?? '') &&
+      path.posix.dirname(normalizeOwnedPath(rec.destinationPath)) === root
+    );
+  }
+
+  /** Whether another track has a file of the same name as this flat record. */
+  private sharesFlatName(rec: SyncedTrackRecord, destinationPath: string): boolean {
+    if (!this.isFlatWindowsRecord(rec, destinationPath)) return false;
+    const name = fileNameKey(rec.destinationPath);
+    return this.runRecords.some(
+      (other) => other.trackId !== rec.trackId && fileNameKey(other.destinationPath) === name,
+    );
+  }
+
+  /**
+   * Older releases wrote every track of a Windows server into the root, where
+   * same-named tracks overwrote each other. Once no record points at such a
+   * file, remove it and its .lrc if they are still what a sync wrote.
+   */
+  private async removeLeftoverFlatCopies(destinationPath: string): Promise<void> {
+    const flat = this.runRecords.filter((rec) => this.sharesFlatName(rec, destinationPath));
+    if (flat.length === 0) return;
+
+    try {
+      const current = await this.loadOwnedRecords(destinationPath);
+      const referenced = await this.getM3u8ReferencedPaths(destinationPath);
+      const all = [...this.runRecords, ...current.values()];
+      for (const target of new Set(flat.map((r) => normalizeOwnedPath(r.destinationPath)))) {
+        if (current.has(target) || referenced.has(path.posix.basename(target))) continue;
+
+        const name = fileNameKey(target);
+        const sameName = all.filter((r) => fileNameKey(r.destinationPath) === name);
+        if (await this.deps.fs.exists(target)) {
+          const { size } = await this.deps.fs.stat(target);
+          const noSizes = flat
+            .filter((r) => normalizeOwnedPath(r.destinationPath) === target)
+            .every((r) => r.writtenSize == null);
+          // Otherwise it changed since a sync wrote it: the user's now.
+          if (!noSizes && !sameName.some((r) => r.writtenSize === size)) continue;
+          await this.deps.fs.unlink(target);
+        }
+
+        const lrcPath = target.replace(/\.[^.]+$/, '.lrc');
+        if (!(await this.deps.fs.exists(lrcPath))) continue;
+        const { size } = await this.deps.fs.stat(lrcPath);
+        if (sameName.some((r) => r.lrcWrittenSize === size)) await this.deps.fs.unlink(lrcPath);
+      }
+    } catch (error) {
+      // Whatever could not be checked or removed stays on the device.
+      this.log.warn(
+        `Old copies left in the destination root: ${scrubPath(
+          error instanceof Error ? error.message : 'unknown error',
+        )}`,
+      );
+    }
   }
 
   private notePending(trackId: string, sizes: { lrc?: number; cover?: number }): void {
