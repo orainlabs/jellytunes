@@ -537,3 +537,11 @@ export interface ReplayGainData {
   /** Peak amplitude as a ratio (0–1). Players use this to prevent clipping. */
   trackPeak: string;
 }
+
+/** Synced tracks that the server no longer has. */
+export interface RemovedOnServer<R> {
+  /** Their server folder still has tracks: a rename or a single deletion. */
+  gone: R[];
+  /** Nothing came back from the folder: it may only be offline. */
+  held: { folder: string; records: R[] }[];
+}

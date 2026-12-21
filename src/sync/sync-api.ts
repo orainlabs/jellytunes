@@ -98,6 +98,12 @@ export interface SyncApi {
   /** Get item information */
   getItem(itemId: string): Promise<{ id: string; name: string; type: string } | null>;
 
+  /**
+   * Whether the server says the item does not exist (HTTP 404). Any other
+   * answer, errors included, is false: unknown is not gone.
+   */
+  isItemGone(itemId: string): Promise<boolean>;
+
   /** Get library statistics */
   getLibraryStats(): Promise<{ artists: number; albums: number; tracks: number }>;
 
@@ -666,6 +672,17 @@ class SyncApiImpl implements SyncApi {
     }
   }
 
+  async isItemGone(itemId: string): Promise<boolean> {
+    return this.limiter.run(async () => {
+      try {
+        await this.request(`/Users/${this.userId}/Items/${itemId}`);
+        return false;
+      } catch (error) {
+        return error instanceof ApiError && error.statusCode === 404;
+      }
+    });
+  }
+
   async getLibraryStats(): Promise<{ artists: number; albums: number; tracks: number }> {
     const endpoint = `/Users/${this.userId}/Items/Counts`;
     const data = await this.request<{
@@ -1189,6 +1206,7 @@ export function createMockApiClient(overrides?: Partial<SyncApi>): SyncApi {
     getGenreTracks: async () => [],
     getTracksForItems: async () => ({ tracks: [], errors: [] }),
     getItem: async () => null,
+    isItemGone: async () => false,
     getLibraryStats: async () => ({ artists: 0, albums: 0, tracks: 0 }),
     downloadItem: async () => Buffer.from(MOCK_MP3_HEADER),
     downloadItemStream: async () => {
