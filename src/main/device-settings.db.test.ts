@@ -13,7 +13,7 @@ const userData = vi.hoisted(() => ({ path: '' }));
 // Windows cannot delete a database file that is still open
 const openDatabases = vi.hoisted(() => [] as { close: () => void }[]);
 
-vi.mock('electron', () => ({ app: { getPath: () => userData.path } }));
+vi.mock('electron', () => ({ app: { getPath: () => userData.path, getVersion: () => '9.9.9' } }));
 
 vi.mock('better-sqlite3', () => {
   const sqlite = process.getBuiltinModule('node:sqlite');

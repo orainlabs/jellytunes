@@ -270,6 +270,7 @@ vi.mock('better-sqlite3', () => {
                   { name: 'mount_point' },
                   { name: 'name' },
                   { name: 'last_sync_at' },
+                  { name: 'uid' },
                 ];
               }
               return [];
