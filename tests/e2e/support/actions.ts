@@ -128,14 +128,24 @@ export async function dismissSyncSuccessModal(page: Page): Promise<void> {
   await closeButton.waitFor({ state: 'hidden', timeout: 15_000 });
 }
 
+// What Finder, macOS volumes and Windows create by themselves; some cannot be read at a root.
+const SYSTEM_ENTRIES = new Set([
+  '.DS_Store',
+  '.Spotlight-V100',
+  '.fseventsd',
+  '.Trashes',
+  '.TemporaryItems',
+  'System Volume Information',
+  '$RECYCLE.BIN',
+]);
+
 /** Recursive file listing, relative to root, sorted. Directories are not listed. */
 export function listTree(root: string): string[] {
   const out: string[] = [];
   const walk = (dir: string, prefix: string): void => {
     const entries = readdirSync(dir, { withFileTypes: true });
     for (const entry of entries) {
-      // Finder's and Windows' own entries; the latter cannot be read at a drive root.
-      if (['.DS_Store', 'System Volume Information', '$RECYCLE.BIN'].includes(entry.name)) continue;
+      if (SYSTEM_ENTRIES.has(entry.name)) continue;
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) walk(join(dir, entry.name), rel);
       else out.push(rel);

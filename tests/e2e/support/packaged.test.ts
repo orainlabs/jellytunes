@@ -61,4 +61,18 @@ describe('listTree', () => {
     expect(listTree(root)).toEqual(['song.mp3']);
     rmSync(root, { recursive: true, force: true });
   });
+
+  it('leaves out the folders macOS adds to a volume root', () => {
+    const root = mkdtempSync(join(tmpdir(), 'jt-volume-'));
+    for (const dir of ['.Spotlight-V100', '.fseventsd', '.Trashes', '.TemporaryItems']) {
+      mkdirSync(join(root, dir));
+      writeFileSync(join(root, dir, 'x'), '');
+    }
+    // AppleDouble files are not skipped: they are clutter a user would see elsewhere.
+    writeFileSync(join(root, '._song.mp3'), '');
+    writeFileSync(join(root, 'song.mp3'), '');
+
+    expect(listTree(root)).toEqual(['._song.mp3', 'song.mp3']);
+    rmSync(root, { recursive: true, force: true });
+  });
 });
