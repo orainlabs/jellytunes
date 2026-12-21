@@ -25,6 +25,7 @@ import { createSecretStore } from './secret-store';
 import { createSecretToolRunner } from './secret-tool.adapter';
 import { createElectronLogger } from './logger-types';
 import { getAppMenuTemplate } from './app-menu';
+import { restrictExternalNavigation } from './external-links';
 // ORAIN-0762: single-instance lock — see ./single-instance.ts.
 import { acquireSingleInstanceLock } from './single-instance';
 // ORAIN-0764: show the window even when ready-to-show does not fire.
@@ -697,10 +698,7 @@ function createWindow(): void {
     // fall back to polling only.
     if (mainWindow) await startDeviceWatcher(mainWindow, listUsbDevices, IS_SNAP);
   });
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    void shell.openExternal(details.url);
-    return { action: 'deny' };
-  });
+  restrictExternalNavigation(mainWindow.webContents, (url) => shell.openExternal(url), log);
 
   const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
   if (is.dev && rendererUrl) {
