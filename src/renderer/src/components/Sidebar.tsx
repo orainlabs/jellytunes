@@ -87,8 +87,12 @@ export function Sidebar({
     })),
   );
 
+  // A detected drive that was also added with "Add folder" is listed once, as a
+  // device. Its saved settings stay, and the sync panel can still remove it.
+  const folders = savedDestinations.filter((d) => !mountedUsb.some((m) => m.path === d.path));
+
   const hasDevices = mountedUsb.length > 0;
-  const hasFolders = savedDestinations.length > 0;
+  const hasFolders = folders.length > 0;
 
   return (
     <aside
@@ -228,7 +232,7 @@ export function Sidebar({
               Folders
             </h3>
             <nav className="space-y-1">
-              {savedDestinations.map((dest) => (
+              {folders.map((dest) => (
                 <div key={dest.id} className="rounded-lg overflow-hidden">
                   <div className="relative group/dest">
                     <button

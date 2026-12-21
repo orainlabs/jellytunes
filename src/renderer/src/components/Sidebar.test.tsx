@@ -241,4 +241,31 @@ describe('Sidebar', () => {
       expect(container.contains(addFolder)).toBe(true);
     });
   });
+
+  describe('a drive added with "Add folder"', () => {
+    const usb: UsbDevice[] = [
+      {
+        device: 'd1',
+        displayName: 'MUSIC',
+        size: 0,
+        mountpoints: [{ path: '/mnt/music' }],
+        isRemovable: true,
+      },
+    ];
+    const saved: SavedDestination[] = [{ id: '1', name: 'music', path: '/mnt/music' }];
+
+    it('is listed once, as a device', () => {
+      render(<Sidebar {...defaultProps} usbDevices={usb} savedDestinations={saved} />);
+      expect(screen.getAllByTestId('device-item')).toHaveLength(1);
+      expect(screen.getByText('MUSIC')).toBeInTheDocument();
+      expect(screen.queryByText('Folders')).not.toBeInTheDocument();
+    });
+
+    it('is listed as a folder again when the drive is not detected', () => {
+      render(<Sidebar {...defaultProps} savedDestinations={saved} />);
+      expect(screen.getAllByTestId('device-item')).toHaveLength(1);
+      expect(screen.getByText('music')).toBeInTheDocument();
+      expect(screen.getByText('Folders')).toBeInTheDocument();
+    });
+  });
 });
