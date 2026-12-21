@@ -1234,6 +1234,12 @@ class SyncCoreImpl {
     this.sweptDirs = new Map();
     this.writtenThisRun = new Map();
     this.indexOwnedRecords(allSyncedRecords);
+    this.runTargets = new Map();
+    for (const track of tracks) {
+      const { outputPath } = this.resolveOutput(track, destinationPath, options);
+      const key = outputPath.toLowerCase();
+      this.runTargets.set(key, [...(this.runTargets.get(key) ?? []), track.id]);
+    }
 
     await runWithConcurrency(tracks, concurrency, async (track) => {
       if (this.cancellation.isCancelled()) return;
@@ -1368,6 +1374,32 @@ class SyncCoreImpl {
     };
   }
 
+  /** The folder, file name and path this sync gives a track. */
+  private resolveOutput(
+    track: TrackInfo,
+    destinationPath: string,
+    options: ReturnType<typeof resolveSyncOptions>,
+  ) {
+    const outputDir = this.getOutputDir(
+      track,
+      destinationPath,
+      options.preserveStructure ?? true,
+      options.filesystemType ?? 'unknown',
+    );
+    // ORAIN-0501: route the file write + the m3u8 entry through one
+    // function so MAX_PATH truncation and per-component sanitization
+    // cannot drift between them (AC2 / AC6).
+    const resolved = resolveTrackDestinationPath({
+      track,
+      outputDir,
+      serverRootPath: this.serverRootPath ?? '',
+      options,
+      platform: this.platform,
+      filesystemType: options.filesystemType ?? 'unknown',
+    });
+    return { outputDir, ...resolved };
+  }
+
   private async processTrack(
     track: TrackInfo,
     destinationPath: string,
@@ -1393,27 +1425,15 @@ class SyncCoreImpl {
      * outer loop can fill `SyncError.phase`. */
     errorPhase?: SyncError['phase'];
   }> {
-    const outputDir = this.getOutputDir(
+    const { outputDir, outputFilename, outputPath, shortened } = this.resolveOutput(
       track,
       destinationPath,
-      options.preserveStructure ?? true,
-      options.filesystemType ?? 'unknown',
+      options,
     );
     await ensureDirectory(outputDir, this.deps.fs);
 
     const willConvert = options.convertToMp3 === true && needsConversion(track, targetBitrateKbps);
     const coverArtMode = options.coverArtMode ?? 'embed';
-    // ORAIN-0501: route the file write + the m3u8 entry through one
-    // function so MAX_PATH truncation and per-component sanitization
-    // cannot drift between them (AC2 / AC6).
-    const { outputFilename, outputPath, shortened } = resolveTrackDestinationPath({
-      track,
-      outputDir,
-      serverRootPath: this.serverRootPath ?? '',
-      options,
-      platform: this.platform,
-      filesystemType: options.filesystemType ?? 'unknown',
-    });
     if (shortened) {
       this.shortenedTracks.add(track.id);
       this.log.warn(`File name shortened to fit the path limit: ${track.id} -> ${outputFilename}`);
@@ -1559,191 +1579,22 @@ class SyncCoreImpl {
       return result;
     }
 
-    // A move with a new tag version is still a move: tag the file where it lands.
-    if (!metadataChanged && !coverArtChanged && (pathChanged || !id3TagChanged)) {
-      if (pathChanged) {
-        // ORAIN-0705: three sub-cases for a pathChanged record:
-        //   (a) audio already at outputPath → DB-only update (no rename, no download)
-        //   (b) audio at OLD destinationPath only → rename to outputPath + DB update
-        //   (c) audio at NEITHER old nor new path → re-download (device was wiped)
-        // The OLD path check is essential: previously the code blindly saved the
-        // new path to the DB without verifying anything on disk, so a wiped
-        // device left the DB pointing at a non-existent audio file.
-        const audioAtNewPath = await this.deps.fs.exists(outputPath);
-        if (audioAtNewPath) {
-          // Case (a): audio already where it should be — refresh the DB, but only
-          // when that file is one a sync wrote.
-          if ((await this.classifyAudioPath(outputPath)) !== 'ours') {
-            return this.keptExistingResult();
-          }
-          const writtenTag = id3TagChanged
-            ? await this.retagMoved(
-                syncedRecord,
-                track,
-                outputPath,
-                coverArtMode,
-                trackMeta,
-                options,
-              )
-            : (options.id3TagVersion ?? 'v2.4');
-          this.saveSyncedRecord(
-            destinationPath,
-            itemId,
-            track.id,
-            outputPath,
-            track.size ?? null,
-            currentHash,
-            coverArtMode,
-            encodedBitrate,
-            track.path ?? null,
-            this.serverRootPath || null,
-            options.lyricsMode ?? 'off',
-            writtenTag,
-          );
-          const lyricsResult = await this.processLyrics(
-            track,
-            outputPath,
-            options.lyricsMode ?? 'off',
-          );
-          await this.processReplayGain(track, outputPath);
-          await this.finalizeTrack(destinationPath, track.id, outputPath);
-          return {
-            retagged: false,
-            moved: true,
-            processed: true,
-            skipped: false,
-            lyricsAdded: lyricsResult,
-            // ORAIN-0740 cycle 2 (AC2): existing file was just renamed,
-            // FFmpeg was NOT invoked.
-            converted: false,
-          };
-        }
+    if (pathChanged) {
+      return this.followRename(
+        syncedRecord,
+        track,
+        outputPath,
+        itemId,
+        currentHash,
+        coverArtMode,
+        encodedBitrate,
+        destinationPath,
+        trackMeta,
+        options,
+      );
+    }
 
-        const audioAtOldPath = await this.deps.fs.exists(syncedRecord.destinationPath);
-        if (audioAtOldPath) {
-          // Case (b): audio on disk at the OLD path — rename in place.
-          // Best-effort: if rename fails (cross-device, permissions), fall back
-          // to re-download rather than leaving the DB inconsistent.
-          const outputDir = path.dirname(outputPath);
-          try {
-            await this.deps.fs.mkdir(outputDir);
-            await this.deps.fs.rename(syncedRecord.destinationPath, outputPath);
-            // Also try to move a sibling .lrc if one exists (lyrics live next
-            // to the audio). Best-effort: ignore failures — processLyrics
-            // below will re-fetch if missing. Derive the .lrc base by stripping
-            // the extension with path.extname() (consistent with the rest of
-            // the sync module) rather than lastIndexOf('.') which mis-handles
-            // basenames without a dot and compounds oddly with leading dots.
-            const stripExt = (p: string): string => p.slice(0, p.length - path.extname(p).length);
-            const oldLrc = `${stripExt(syncedRecord.destinationPath)}.lrc`;
-            const newLrc = `${stripExt(outputPath)}.lrc`;
-            if (
-              !sharesFlatPath &&
-              (await this.deps.fs.exists(oldLrc)) &&
-              !(await this.deps.fs.exists(newLrc))
-            ) {
-              try {
-                await this.deps.fs.rename(oldLrc, newLrc);
-              } catch {
-                // ignore — lyrics will be re-fetched by processLyrics
-              }
-            }
-          } catch (renameError) {
-            this.log.warn(
-              `Rename ${syncedRecord.destinationPath} → ${outputPath} failed, falling back to re-download: ${renameError}`,
-            );
-            const copyResult = await this.copyOrConvertTrack(
-              track,
-              this.getOutputDir(
-                track,
-                destinationPath,
-                options.preserveStructure ?? true,
-                options.filesystemType ?? 'unknown',
-              ),
-              outputPath,
-              this.resolveCanonicalFilename(track, options),
-              encodedBitrate !== null,
-              coverArtMode,
-              itemId,
-              currentHash,
-              encodedBitrate,
-              destinationPath,
-              trackMeta,
-              options,
-            );
-            return { ...copyResult };
-          }
-
-          const writtenTag = id3TagChanged
-            ? await this.retagMoved(
-                syncedRecord,
-                track,
-                outputPath,
-                coverArtMode,
-                trackMeta,
-                options,
-              )
-            : (options.id3TagVersion ?? 'v2.4');
-          this.saveSyncedRecord(
-            destinationPath,
-            itemId,
-            track.id,
-            outputPath,
-            track.size ?? null,
-            currentHash,
-            coverArtMode,
-            encodedBitrate,
-            track.path ?? null,
-            this.serverRootPath || null,
-            options.lyricsMode ?? 'off',
-            writtenTag,
-          );
-          const lyricsResult = await this.processLyrics(
-            track,
-            outputPath,
-            options.lyricsMode ?? 'off',
-          );
-          await this.processReplayGain(track, outputPath);
-          await this.finalizeTrack(destinationPath, track.id, outputPath);
-          return {
-            retagged: false,
-            moved: true,
-            processed: true,
-            skipped: false,
-            lyricsAdded: lyricsResult,
-            // ORAIN-0740 cycle 2 (AC2): existing file was just renamed,
-            // FFmpeg was NOT invoked.
-            converted: false,
-          };
-        }
-
-        // Case (c): audio at neither old nor new path — device was wiped.
-        // Fall through to copyOrConvertTrack (re-download).
-        this.log.warn(
-          `Synced record for ${track.name} points at ${syncedRecord.destinationPath} but file is missing; re-downloading`,
-        );
-        const copyResult = await this.copyOrConvertTrack(
-          track,
-          this.getOutputDir(
-            track,
-            destinationPath,
-            options.preserveStructure ?? true,
-            options.filesystemType ?? 'unknown',
-          ),
-          outputPath,
-          this.resolveCanonicalFilename(track, options),
-          encodedBitrate !== null,
-          coverArtMode,
-          itemId,
-          currentHash,
-          encodedBitrate,
-          destinationPath,
-          trackMeta,
-          options,
-        );
-        return { ...copyResult };
-      }
-
+    if (!metadataChanged && !coverArtChanged && !id3TagChanged) {
       // Truly unchanged — but if the audio file is actually missing on disk
       // (formatted device, device swap, partial wipe) the DB record is stale
       // and we must re-download. Without this gate the code below would write
@@ -1792,7 +1643,7 @@ class SyncCoreImpl {
       };
     }
 
-    if (!pathChanged && (metadataChanged || coverArtChanged || id3TagChanged)) {
+    if (metadataChanged || coverArtChanged || id3TagChanged) {
       // AC-2: Strip embedded cover when switching from embed to companion mode
       if (
         coverArtChanged &&
@@ -1881,25 +1732,157 @@ class SyncCoreImpl {
   }
 
   /**
-   * Rewrites the tags of a file that was just moved. Returns the tag version the
-   * file has now: the old one when tagging fails, so the next sync tries again.
+   * A track whose path changed. Its file is moved first, and whatever else
+   * changed is then applied where it lands. When it cannot be moved it is
+   * written anew, and the old file removed afterwards.
    */
-  private async retagMoved(
+  private async followRename(
     syncedRecord: SyncedTrackRecord,
     track: TrackInfo,
     outputPath: string,
+    itemId: string,
+    currentHash: string,
     coverArtMode: CoverArtMode,
+    encodedBitrate: string | null,
+    destinationPath: string,
     trackMeta: TrackMetadata,
     options: ReturnType<typeof resolveSyncOptions>,
-  ): Promise<string> {
-    const embedCover =
-      coverArtMode === 'embed'
-        ? await this.getCoverArtBuffer(track.id, track.albumId, coverArtMode)
-        : undefined;
-    const result = await this.deps.converter.tagFile(outputPath, outputPath, trackMeta, embedCover);
-    if (result.success) return options.id3TagVersion ?? 'v2.4';
-    this.log.warn(`Re-tag failed for ${track.name}: ${result.error}`);
-    return syncedRecord.id3TagVersion ?? 'v2.4';
+  ): ReturnType<SyncCoreImpl['handleSyncedRecord']> {
+    const oldPath = syncedRecord.destinationPath;
+    // Another track's audio may sit at the new name, or be about to take the
+    // old one. Moving or adopting could then put one track's audio under the
+    // other's title, so the file is written again. A file on record for a track
+    // that left the run is still taken over when nothing else changed.
+    const unchanged =
+      syncedRecord.metadataHash === currentHash && syncedRecord.coverArtMode === coverArtMode;
+    const crossed =
+      this.isTargetOfAnother(oldPath, track.id) ||
+      this.isHeldByTrackInRun(outputPath, track.id) ||
+      (!unchanged && this.isRecordedForAnother(outputPath, track.id));
+    const sameFormat =
+      path.extname(oldPath).toLowerCase() === path.extname(outputPath).toLowerCase();
+
+    let moved = false;
+    if (!crossed && (await this.deps.fs.exists(outputPath))) {
+      // Already where it should be, but only a file a sync wrote is taken over.
+      if ((await this.classifyAudioPath(outputPath)) !== 'ours') return this.keptExistingResult();
+      await this.removeReplacedFile(syncedRecord, outputPath);
+      moved = true;
+    } else if (!crossed && sameFormat && (await this.deps.fs.exists(oldPath))) {
+      moved = await this.moveTrackFile(syncedRecord, outputPath, destinationPath);
+    }
+
+    if (!moved) {
+      const result = await this.copyOrConvertTrack(
+        track,
+        path.dirname(outputPath),
+        outputPath,
+        path.basename(outputPath),
+        encodedBitrate !== null,
+        coverArtMode,
+        itemId,
+        currentHash,
+        encodedBitrate,
+        destinationPath,
+        trackMeta,
+        options,
+        crossed,
+      );
+      if (result.processed && !result.skipped && !result.error) {
+        await this.removeReplacedFile(syncedRecord, outputPath);
+      }
+      return result;
+    }
+
+    // Record the new path with what the file still is, then treat it as a track
+    // that never moved: that applies new tags or cover to it.
+    const record = { ...syncedRecord, destinationPath: outputPath };
+    this.ownedRecordsCache?.set(normalizeOwnedPath(outputPath), record);
+    this.saveSyncedRecord(
+      destinationPath,
+      itemId,
+      track.id,
+      outputPath,
+      syncedRecord.fileSize,
+      syncedRecord.metadataHash,
+      syncedRecord.coverArtMode,
+      syncedRecord.encodedBitrate,
+      track.path ?? null,
+      this.serverRootPath || null,
+      options.lyricsMode ?? 'off',
+      syncedRecord.id3TagVersion ?? 'v2.4',
+      syncedRecord.writtenSize,
+    );
+    const result = await this.handleSyncedRecord(
+      record,
+      track,
+      outputPath,
+      itemId,
+      currentHash,
+      coverArtMode,
+      encodedBitrate,
+      destinationPath,
+      trackMeta,
+      options,
+    );
+    return { ...result, moved: true, processed: !result.error, skipped: false };
+  }
+
+  /** Renames a track's file, and its .lrc if there is one. */
+  private async moveTrackFile(
+    rec: SyncedTrackRecord,
+    outputPath: string,
+    destinationPath: string,
+  ): Promise<boolean> {
+    try {
+      await this.deps.fs.mkdir(path.dirname(outputPath));
+      await this.deps.fs.rename(rec.destinationPath, outputPath);
+    } catch (renameError) {
+      this.log.warn(
+        `Rename ${rec.destinationPath} → ${outputPath} failed, falling back to re-download: ${renameError}`,
+      );
+      return false;
+    }
+    // Lyrics live next to the audio. Best effort: processLyrics fetches them
+    // again if they are missing.
+    const stripExt = (p: string): string => p.slice(0, p.length - path.extname(p).length);
+    const oldLrc = `${stripExt(rec.destinationPath)}.lrc`;
+    const newLrc = `${stripExt(outputPath)}.lrc`;
+    if (
+      !this.sharesFlatName(rec, destinationPath) &&
+      (await this.deps.fs.exists(oldLrc)) &&
+      !(await this.deps.fs.exists(newLrc))
+    ) {
+      try {
+        await this.deps.fs.rename(oldLrc, newLrc);
+      } catch {
+        // ignore
+      }
+    }
+    return true;
+  }
+
+  private isRecordedForAnother(p: string, trackId: string): boolean {
+    const key = p.toLowerCase();
+    return this.runRecords.some(
+      (other) => other.trackId !== trackId && other.destinationPath.toLowerCase() === key,
+    );
+  }
+
+  /** True when another track of this run has its file on record at that path. */
+  private isHeldByTrackInRun(p: string, trackId: string): boolean {
+    const key = p.toLowerCase();
+    const inRun = new Set([...this.runTargets.values()].flat());
+    return this.runRecords.some(
+      (other) =>
+        other.trackId !== trackId &&
+        inRun.has(other.trackId) &&
+        other.destinationPath.toLowerCase() === key,
+    );
+  }
+
+  private isTargetOfAnother(p: string, trackId: string): boolean {
+    return this.runTargets.get(p.toLowerCase())?.some((id) => id !== trackId) ?? false;
   }
 
   private async copyOrConvertTrack(
@@ -3782,6 +3765,8 @@ class SyncCoreImpl {
   private ownedByTrackId = new Map<string, SyncedTrackRecord>();
   /** Every record of this device as the run started, several per path included. */
   private runRecords: SyncedTrackRecord[] = [];
+  /** Output path (lower case) of each track in the copy phase, to the tracks going there. */
+  private runTargets = new Map<string, string[]>();
   private keptTracks = 0;
   /** Tracks whose file name was shortened to fit the path limit this run. */
   private shortenedTracks = new Set<string>();
@@ -3843,9 +3828,8 @@ class SyncCoreImpl {
     // Differing only in case is the same file on the devices we write to.
     const key = old.toLowerCase();
     if (key === newPath.toLowerCase()) return;
-    const shared = this.runRecords.some(
-      (other) => other.trackId !== rec.trackId && other.destinationPath.toLowerCase() === key,
-    );
+    const shared =
+      this.isRecordedForAnother(old, rec.trackId) || this.isTargetOfAnother(old, rec.trackId);
     if (shared || this.writtenThisRun.has(key) || this.trackChains.has(key)) return;
 
     try {
