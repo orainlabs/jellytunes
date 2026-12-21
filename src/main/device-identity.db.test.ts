@@ -255,7 +255,12 @@ describe('identifying the device at a path', () => {
   const known = (db: Db) => db.getSyncedTracksForDevice(root).length;
   const firstSync = async (id: Awaited<ReturnType<typeof identity>>['id']) => {
     await id.identify(root, { shown: true });
-    const done = await id.beginWrite(root);
+    const done = await id.beginWrite(root).catch(async (error: Error) => {
+      // Saved state that is not this device's stops the first attempt
+      if (!error.message.includes('saved history')) throw error;
+      await id.identify(root, { shown: true });
+      return id.beginWrite(root);
+    });
     done();
   };
 
@@ -268,6 +273,21 @@ describe('identifying the device at a path', () => {
     rmSync(marker());
 
     expect(await id.changed(root)).toBe(true);
+  });
+
+  it('stops the first write when the saved history is not of this device, and says so', async () => {
+    const { db, id } = await identity();
+    legacy(db, 'a.mp3', 10, 9);
+    await id.identify(root, { shown: true });
+
+    await expect(id.beginWrite(root)).rejects.toThrow(
+      'The files on this device do not match its saved history, so it is treated as new. Select it again.',
+    );
+    expect(await id.changed(root)).toBe(true);
+    expect(known(db)).toBe(0);
+
+    await id.identify(root, { shown: true });
+    (await id.beginWrite(root))();
   });
 
   it('writes nothing to a device that is only looked at', async () => {

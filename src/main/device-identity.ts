@@ -54,12 +54,12 @@ export function createDeviceIdentity(store: IdentityStore, overrides: Partial<Id
   /**
    * State saved before the device had an identity is its own only if the files
    * are there. Records without a written size (before 0.7.3) count if the file
-   * exists.
+   * exists. False when there is saved state and it is not this device's.
    */
-  async function adopt(dir: string, uid: string): Promise<void> {
-    if (store.isKnownDevice(uid)) return;
+  async function adopt(dir: string, uid: string): Promise<boolean> {
+    if (store.isKnownDevice(uid)) return true;
     const records = store.getUnclaimedRecords(dir);
-    if (!records) return;
+    if (!records) return true;
     const sample = [...records]
       .sort((a, b) => Number(a.writtenSize === null) - Number(b.writtenSize === null))
       .slice(0, SAMPLE_SIZE);
@@ -67,12 +67,15 @@ export function createDeviceIdentity(store: IdentityStore, overrides: Partial<Id
     const matching = sample.filter(
       (r, i) => sizes[i] !== null && (r.writtenSize === null || r.writtenSize === sizes[i]),
     ).length;
-    if (matching >= sample.length * SAMPLE_MATCH) store.claimDevice(dir, uid);
+    if (matching < sample.length * SAMPLE_MATCH) return false;
+    store.claimDevice(dir, uid);
+    return true;
   }
 
-  async function use(dir: string, uid: string | null): Promise<void> {
-    if (uid) await adopt(dir, uid);
+  async function use(dir: string, uid: string | null): Promise<boolean> {
+    const fits = uid ? await adopt(dir, uid) : true;
     store.bindDevice(dir, uid);
+    return fits;
   }
 
   /** Throws when the device at `dir` is not the one whose state was shown. */
@@ -109,7 +112,8 @@ export function createDeviceIdentity(store: IdentityStore, overrides: Partial<Id
      * device and holds its identity until the returned function is called.
      */
     async beginWrite(dir: string): Promise<() => void> {
-      let uid = await check(dir);
+      const before = await check(dir);
+      let uid: string | null;
       try {
         uid = await io.createMarker(dir);
       } catch (error) {
@@ -117,7 +121,14 @@ export function createDeviceIdentity(store: IdentityStore, overrides: Partial<Id
           `Cannot write to this device: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-      await use(dir, uid);
+      const fits = await use(dir, uid);
+      // What the user was shown came from the path. On the first marker that
+      // state turns out to be another device's: stop, so they see the new one.
+      if (!before && !fits) {
+        throw new Error(
+          'The files on this device do not match its saved history, so it is treated as new. Select it again.',
+        );
+      }
       shown.set(dir, uid);
       writing.add(dir);
       return () => writing.delete(dir);
