@@ -1043,7 +1043,7 @@ class SyncApiImpl implements SyncApi {
       year: albumYear,
       genres: item.Genres ?? [],
       albumId: item.AlbumId,
-      path: source?.Path ?? '',
+      path: toPosixServerPath(source?.Path ?? ''),
       format: source?.Container ?? 'unknown',
       size: source?.Size,
       bitrate: source?.Bitrate,
@@ -1196,4 +1196,17 @@ export function createMockApiClient(overrides?: Partial<SyncApi>): SyncApi {
   };
 
   return { ...defaultMock, ...overrides };
+}
+
+/** A drive letter or a UNC prefix: the path of a Jellyfin server on Windows. */
+export function isWindowsServerPath(serverPath: string): boolean {
+  return /^[A-Za-z]:\\/.test(serverPath) || serverPath.startsWith('\\\\');
+}
+
+/**
+ * Writes a Windows server path with '/', which is what the rest of the sync
+ * splits on. Any other path is returned as it is: a POSIX name may contain '\'.
+ */
+export function toPosixServerPath(serverPath: string): string {
+  return isWindowsServerPath(serverPath) ? serverPath.replace(/\\/g, '/') : serverPath;
 }
