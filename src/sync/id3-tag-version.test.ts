@@ -515,6 +515,47 @@ describe('analyzeDiff after sync reports no pending work', () => {
       expect(tagFile.mock.calls.map((c) => c.slice(0, 2))).toEqual([[moved, moved]]);
       expect(dbState.records[0]).toMatchObject({ destinationPath: moved, id3TagVersion: 'v2.3' });
     });
+
+    it('does not flag a file that is not written as MP3, even with conversion on', async () => {
+      // Opus is not in CONVERTIBLE_FORMATS: the file keeps its name and gets no ID3 tag.
+      const opus = makeTrack({
+        id: 'opus-track',
+        name: 'Song',
+        path: '/music/Artist/Album/song.opus',
+        format: 'opus',
+        bitrate: 128_000,
+      });
+      const fs = createMockFileSystem();
+      fs.__setDirectory?.('/mnt/usb');
+      const api = createMockApiClient({
+        getTracksForItems: async () => ({ tracks: [opus], errors: [] }),
+      });
+      const core = createSyncCore(config, { api, fs, converter: createMockConverter() });
+      const options = {
+        convertToMp3: true,
+        bitrate: '192k' as const,
+        coverArtMode: 'off' as const,
+      };
+      await core.sync({
+        itemIds: [ITEM_ID],
+        itemTypes,
+        destinationPath: '/mnt/usb',
+        options,
+      });
+      expect(dbState.records).toHaveLength(1);
+
+      const diff = await core.analyzeDiff(
+        [ITEM_ID],
+        itemTypes,
+        '/mnt/usb',
+        { ...options, id3TagVersion: 'v2.3' },
+        new Map([[ITEM_ID, [opus]]]),
+      );
+
+      expect(diff.items.flatMap((i) => i.changes).map((c) => c.changeType)).not.toContain(
+        'id3_tag_changed',
+      );
+    });
   });
 });
 

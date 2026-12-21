@@ -1486,7 +1486,8 @@ class SyncCoreImpl {
     const pathChanged = syncedRecord.destinationPath !== outputPath;
     // Tag version only affects files written as MP3 (converted, or an MP3
     // source copied as-is). Re-tagging is enough: the audio is untouched.
-    const writesMp3 = options.convertToMp3 === true || track.format.toLowerCase() === 'mp3';
+    // ID3 arguments only reach FFmpeg for an .mp3 output (see sync-files id3Args)
+    const writesMp3 = path.extname(outputPath).toLowerCase() === '.mp3';
     const id3TagChanged =
       writesMp3 && (syncedRecord.id3TagVersion ?? 'v2.4') !== (options.id3TagVersion ?? 'v2.4');
 
@@ -3202,7 +3203,13 @@ class SyncCoreImpl {
             });
           }
         } else if (
-          (options.convertToMp3 === true || track.format.toLowerCase() === 'mp3') &&
+          buildTrackBasename(track, {
+            convertToMp3: options.convertToMp3 === true,
+            platform: this.platform,
+            filesystemType: 'unknown',
+          })
+            .toLowerCase()
+            .endsWith('.mp3') &&
           (synced.id3TagVersion ?? 'v2.4') !== (options.id3TagVersion ?? 'v2.4')
         ) {
           changes.push({

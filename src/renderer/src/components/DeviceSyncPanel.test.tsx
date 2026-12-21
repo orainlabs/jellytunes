@@ -199,7 +199,7 @@ describe('DeviceSyncPanel', () => {
     it('shows modern ID3 tags by default', async () => {
       await renderPanelAndSettle({ convertToMp3: true });
       expect(screen.getByText('Use legacy ID3 tags')).toBeInTheDocument();
-      expect(screen.getByText(/ID3v2\.4 — current players/i)).toBeInTheDocument();
+      expect(screen.getByText(/ID3v2\.4, for current players/i)).toBeInTheDocument();
       const toggle = screen.getByTestId('id3-legacy-toggle');
       expect(toggle).toHaveAttribute('aria-checked', 'false');
       expect(toggle).not.toHaveClass('bg-primary_container');
@@ -207,7 +207,7 @@ describe('DeviceSyncPanel', () => {
 
     it('describes the legacy mode when v2.3 is selected', async () => {
       await renderPanelAndSettle({ convertToMp3: true, id3TagVersion: 'v2.3' });
-      expect(screen.getByText(/ID3v2\.3 — for older MP3 players/i)).toBeInTheDocument();
+      expect(screen.getByText(/ID3v2\.3, for older MP3 players/i)).toBeInTheDocument();
       const toggle = screen.getByTestId('id3-legacy-toggle');
       expect(toggle).toHaveAttribute('aria-checked', 'true');
       expect(toggle).toHaveClass('bg-primary_container');

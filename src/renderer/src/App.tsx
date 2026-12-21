@@ -315,20 +315,21 @@ function AppConnected({
     const savedConvert = forcedConvert ?? savedDest?.convertToMp3 ?? sync.convertToMp3;
     const savedBitrate = forcedBitrate ?? savedDest?.bitrate ?? sync.bitrate;
     const savedCover = forcedCover ?? savedDest?.coverArtMode ?? 'embed';
-    const savedId3 = forcedId3 ?? savedDest?.id3TagVersion ?? sync.id3TagVersion;
+    const savedId3 = forcedId3 ?? savedDest?.id3TagVersion ?? 'v2.4';
+
+    // Unsaved drives too: the setting never carries over from the last destination
+    if (savedId3 !== sync.id3TagVersion) sync.setId3TagVersion(savedId3);
 
     // Sync global state to saved prefs so the panel shows correct values on arrival
     if (
       savedDest &&
       (savedConvert !== sync.convertToMp3 ||
         savedBitrate !== sync.bitrate ||
-        savedCover !== sync.coverArtMode ||
-        savedId3 !== sync.id3TagVersion)
+        savedCover !== sync.coverArtMode)
     ) {
       sync.setConvertToMp3(savedConvert);
       sync.setBitrate(savedBitrate);
       sync.setCoverArtMode(savedCover);
-      sync.setId3TagVersion(savedId3);
     }
 
     await deviceSelections.activateDevice(path, {
@@ -359,7 +360,7 @@ function AppConnected({
     const savedConvert = saved.convertToMp3 ?? sync.convertToMp3;
     const savedBitrate = saved.bitrate ?? sync.bitrate;
     const savedCover = saved.coverArtMode ?? 'embed';
-    const savedId3 = saved.id3TagVersion ?? sync.id3TagVersion;
+    const savedId3 = saved.id3TagVersion ?? 'v2.4';
     if (savedConvert !== sync.convertToMp3 || savedBitrate !== sync.bitrate) {
       sync.setConvertToMp3(savedConvert);
       sync.setBitrate(savedBitrate);

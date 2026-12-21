@@ -561,8 +561,8 @@ export function DeviceSyncPanel({
                   <span className="text-body-md font-medium">Use legacy ID3 tags</span>
                   <p className="text-caption text-on_surface_variant mt-0.5">
                     {id3TagVersion === 'v2.3'
-                      ? 'ID3v2.3 — for older MP3 players that ignore v2.4'
-                      : 'ID3v2.4 — current players'}
+                      ? 'ID3v2.3, for older MP3 players that ignore v2.4'
+                      : 'ID3v2.4, for current players'}
                   </p>
                 </div>
                 <button
