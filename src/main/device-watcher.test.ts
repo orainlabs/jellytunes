@@ -305,9 +305,8 @@ describe('Device Watcher (event-based)', () => {
       const { startDeviceWatcher, stopDeviceWatcher } = await import('./device-watcher');
 
       const p1 = startDeviceWatcher(mockWindow as any, mockListUsbDevices, false);
-      // Yield so startDeviceWatcher can run up to its seed await.
-      await new Promise((r) => setImmediate(r));
-      await new Promise((r) => setImmediate(r));
+      // Wait until startDeviceWatcher is suspended on its seed await.
+      await vi.waitFor(() => expect(mockListUsbDevices).toHaveBeenCalledTimes(1));
 
       // Stop while the first start is still suspended on the seed await.
       stopDeviceWatcher();
@@ -343,17 +342,17 @@ describe('Device Watcher (event-based)', () => {
       const { startDeviceWatcher, stopDeviceWatcher } = await import('./device-watcher');
 
       const p1 = startDeviceWatcher(mockWindow as any, mockListUsbDevices, false);
-      // Yield until the first start is suspended.
-      await new Promise((r) => setImmediate(r));
-      await new Promise((r) => setImmediate(r));
+      // Wait until the first start is suspended on its seed await. Two turns of
+      // the event loop are not enough on a slow machine: both starts would then
+      // import the mocked addon at once, and Vitest can hand one the real addon.
+      await vi.waitFor(() => expect(mockListUsbDevices).toHaveBeenCalledTimes(1));
 
       // Second start runs while first start is still blocked on seed.
       // startDeviceWatcher internally calls stopDeviceWatcher when
       // monitoringActive is true, which bumps the generation.
       const p2 = startDeviceWatcher(mockWindow as any, mockListUsbDevices, false);
-      // Yield so the second start suspends on its own seed.
-      await new Promise((r) => setImmediate(r));
-      await new Promise((r) => setImmediate(r));
+      // Wait until the second start suspends on its own seed.
+      await vi.waitFor(() => expect(mockListUsbDevices).toHaveBeenCalledTimes(2));
 
       // Release both seeds.
       releaseSeed1!();
