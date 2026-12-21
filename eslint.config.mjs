@@ -73,11 +73,12 @@ export default tseslint.config(
     },
     rules: {
       ...reactPlugin.configs.recommended.rules,
-      ...reactHooksPlugin.configs.recommended.rules,
       'react/display-name': 'off',
       'react/prop-types': 'off',
       'react/jsx-key': ['error', { checkFragmentShorthand: true }],
       'react/jsx-no-target-blank': ['error', { enforceDynamicLinks: 'always' }],
+      // Only the two classic rules. Since 7.x the plugin's `recommended` set also
+      // turns on the React Compiler rules, which this code has not adopted.
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
       // Disable react-in-jsx-scope for automatic JSX transform
