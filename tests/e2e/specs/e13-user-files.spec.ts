@@ -84,7 +84,19 @@ test('E13: the user’s own files at the destination survive sync, resync and re
 
     await test.step('A: first sync, MP3 and folder image', async () => {
       await login(page, serverConfig);
+      // PROOF for PR 68: a drive root must be detected before it is added, and
+      // be listed once afterwards, with no Folders section.
+      const atRoot = /^[A-Za-z]:\\$/.test(destDir);
+      const rows = page.locator(deviceSelector(destDir));
+      if (atRoot) await expect(rows).toHaveCount(1, { timeout: 30_000 });
+      console.log(`PROOF dest=${destDir} root=${atRoot} rowsBeforeAdd=${await rows.count()}`);
       await addDestination(page, app, destDir);
+      await page.waitForTimeout(3000);
+      console.log(`PROOF rowsAfterAdd=${await rows.count()}`);
+      await expect(rows).toHaveCount(1);
+      await expect(page.getByRole('heading', { name: 'Folders', exact: true })).toHaveCount(
+        atRoot ? 0 : 1,
+      );
       await selectAlbum(page, 'Album Alpha');
       await selectAlbum(page, 'Album Beta');
       await openDevice(page, destDir);
@@ -152,14 +164,14 @@ test('E13: the user’s own files at the destination survive sync, resync and re
       await openDevice(page, destDir);
       // A detected drive keeps its own entry after the folder is removed.
       const entries = page.locator(deviceSelector(destDir));
-      const entriesBefore = await entries.count();
+      const entriesAfter = /^[A-Za-z]:\\$/.test(destDir) ? 1 : 0;
       await page.getByTestId('sync-panel').getByTitle('Remove folder').click();
       const modal = page.getByTestId('remove-folder-modal');
       await modal.getByRole('checkbox').check();
       await modal.getByRole('button', { name: 'Remove and delete files' }).click();
 
       await expect(modal).toBeHidden({ timeout: 60_000 });
-      await expect(entries).toHaveCount(entriesBefore - 1);
+      await expect(entries).toHaveCount(entriesAfter);
       await expect(page.getByText('Some files were not removed')).toHaveCount(0);
 
       expect(listTree(destDir)).toEqual(tree(ALPHA_THREE));
