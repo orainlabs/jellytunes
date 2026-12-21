@@ -1480,8 +1480,9 @@ class SyncCoreImpl {
     error?: string;
   }> {
     const metadataChanged = syncedRecord.metadataHash !== currentHash;
-    const bitrateChanged =
-      encodedBitrate !== null && syncedRecord.encodedBitrate !== encodedBitrate;
+    // The audio on the device was encoded for another setting (another bitrate,
+    // or converted where it is now copied, or the reverse): it is written again.
+    const needsReencode = (syncedRecord.encodedBitrate ?? null) !== encodedBitrate;
     const coverArtChanged = syncedRecord.coverArtMode !== coverArtMode;
     const pathChanged = syncedRecord.destinationPath !== outputPath;
     // Tag version only affects files written as MP3 (converted, or an MP3
@@ -1517,7 +1518,7 @@ class SyncCoreImpl {
     if (await this.recordFileModified(syncedRecord)) {
       if (
         !metadataChanged &&
-        !bitrateChanged &&
+        !needsReencode &&
         !coverArtChanged &&
         !id3TagChanged &&
         !pathChanged
@@ -1534,13 +1535,30 @@ class SyncCoreImpl {
       return this.keptExistingResult();
     }
 
+    if (needsReencode) {
+      const result = await this.copyOrConvertTrack(
+        track,
+        path.dirname(outputPath),
+        outputPath,
+        path.basename(outputPath),
+        encodedBitrate !== null,
+        coverArtMode,
+        itemId,
+        currentHash,
+        encodedBitrate,
+        destinationPath,
+        trackMeta,
+        options,
+        true,
+      );
+      if (pathChanged && result.processed && !result.skipped && !result.error) {
+        await this.removeReplacedFile(syncedRecord, outputPath);
+      }
+      return result;
+    }
+
     // A move with a new tag version is still a move: tag the file where it lands.
-    if (
-      !metadataChanged &&
-      !bitrateChanged &&
-      !coverArtChanged &&
-      (pathChanged || !id3TagChanged)
-    ) {
+    if (!metadataChanged && !coverArtChanged && (pathChanged || !id3TagChanged)) {
       if (pathChanged) {
         // ORAIN-0705: three sub-cases for a pathChanged record:
         //   (a) audio already at outputPath → DB-only update (no rename, no download)
@@ -1772,7 +1790,7 @@ class SyncCoreImpl {
       };
     }
 
-    if (!pathChanged && (metadataChanged || bitrateChanged || coverArtChanged || id3TagChanged)) {
+    if (!pathChanged && (metadataChanged || coverArtChanged || id3TagChanged)) {
       // AC-2: Strip embedded cover when switching from embed to companion mode
       if (
         coverArtChanged &&
@@ -1895,6 +1913,8 @@ class SyncCoreImpl {
     destinationPath: string,
     trackMeta: TrackMetadata,
     options: ReturnType<typeof resolveSyncOptions>,
+    /** Write the file again even if the one at the path is already ours. */
+    replaceOwn = false,
   ): Promise<CopyOrConvertResult> {
     // One track at a time per output path, from the first look at the path to
     // the end of the track. Two tracks that land on one name (an FLAC and an
@@ -1906,6 +1926,25 @@ class SyncCoreImpl {
     const run = previous.then(async () => {
       const owner = this.writtenThisRun.get(key);
       if (owner !== undefined && owner !== track.id) {
+        // Two tracks on one file: the first one wrote it for both, so this
+        // record must not ask for it again on the next sync.
+        if (replaceOwn) {
+          this.saveSyncedRecord(
+            destinationPath,
+            itemId,
+            track.id,
+            outputPath,
+            track.size ?? null,
+            currentHash,
+            coverArtMode,
+            encodedBitrate,
+            track.path ?? null,
+            this.serverRootPath || null,
+            options.lyricsMode ?? 'off',
+            options.id3TagVersion ?? 'v2.4',
+          );
+          await this.finalizeTrack(destinationPath, track.id, outputPath);
+        }
         return {
           retagged: false,
           moved: false,
@@ -1928,6 +1967,7 @@ class SyncCoreImpl {
         destinationPath,
         trackMeta,
         options,
+        replaceOwn,
       );
       if (result.processed && !result.skipped && !result.error) {
         this.writtenThisRun.set(key, track.id);
@@ -1959,13 +1999,14 @@ class SyncCoreImpl {
     destinationPath: string,
     trackMeta: TrackMetadata,
     options: ReturnType<typeof resolveSyncOptions>,
+    replaceOwn: boolean,
   ): Promise<CopyOrConvertResult> {
     try {
       // A file at the output path that no sync wrote (or that changed since) is
       // the user's: keep it, record nothing, write nothing.
       const existingState = await this.classifyAudioPath(outputPath);
       if (existingState === 'foreign') return this.keptExistingResult();
-      if (existingState === 'ours') {
+      if (existingState === 'ours' && !replaceOwn) {
         if (willConvert) {
           // Cross-format: can't compare sizes meaningfully
           const existingSize = (await this.deps.fs.stat(outputPath)).size;
@@ -3187,7 +3228,9 @@ class SyncCoreImpl {
               pathChanged: prev.pathChanged,
             });
           }
-        } else if (willConvert && synced.encodedBitrate !== options.bitrate) {
+        } else if (
+          (synced.encodedBitrate ?? null) !== (willConvert ? (options.bitrate ?? '192k') : null)
+        ) {
           changes.push({ trackId: track.id, trackName: track.name, changeType: 'bitrate_changed' });
           totalMetaChanged++;
           if (track.parentItemId) {
@@ -3714,6 +3757,36 @@ class SyncCoreImpl {
     if (rec.writtenSize == null) return false;
     if (!(await this.deps.fs.exists(rec.destinationPath))) return false;
     return (await this.deps.fs.stat(rec.destinationPath)).size !== rec.writtenSize;
+  }
+
+  /**
+   * After a track was written at a new path: remove the file at its old one,
+   * and its .lrc, if they are still what a sync wrote and nothing else uses them.
+   */
+  private async removeReplacedFile(rec: SyncedTrackRecord, newPath: string): Promise<void> {
+    const old = rec.destinationPath;
+    // Differing only in case is the same file on the devices we write to.
+    const key = old.toLowerCase();
+    if (key === newPath.toLowerCase()) return;
+    const shared = this.runRecords.some(
+      (other) => other.trackId !== rec.trackId && other.destinationPath.toLowerCase() === key,
+    );
+    if (shared || this.writtenThisRun.has(key) || this.trackChains.has(key)) return;
+
+    try {
+      if (await this.recordFileModified(rec)) return;
+      if (await this.deps.fs.exists(old)) await this.deps.fs.unlink(old);
+
+      const lrcOf = (p: string): string => p.replace(/\.[^.\\/]+$/, '.lrc');
+      const lrc = lrcOf(old);
+      if (lrc.toLowerCase() === lrcOf(newPath).toLowerCase()) return;
+      if (!(await this.deps.fs.exists(lrc))) return;
+      if ((await this.deps.fs.stat(lrc)).size === rec.lrcWrittenSize) {
+        await this.deps.fs.unlink(lrc);
+      }
+    } catch {
+      // non-fatal: the old file stays next to the new one
+    }
   }
 
   /** A record of a Windows server's track whose file sits in the destination root. */

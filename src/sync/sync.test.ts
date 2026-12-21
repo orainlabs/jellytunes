@@ -1118,7 +1118,7 @@ describe('Error Handling', () => {
         fileSize: 5_000_000,
         metadataHash: 'old_hash_value_12', // different from server → metadataChanged
         coverArtMode: 'embed',
-        encodedBitrate: '192k',
+        encodedBitrate: null,
         serverPath: '/music/track.mp3',
         serverRootPath: null,
         syncedAt: new Date().toISOString(),
@@ -2037,7 +2037,7 @@ describe('Error Handling', () => {
         fileSize: 5_000_000,
         metadataHash: '4291b888db42e390', // matches actual hash computed from track metadata
         coverArtMode: 'embed',
-        encodedBitrate: '192k',
+        encodedBitrate: null,
         serverPath: '/music/OldAlbum/track.mp3',
         serverRootPath: null,
         syncedAt: new Date().toISOString(),
@@ -2853,7 +2853,7 @@ describe('Server Root Path - Original Path Usage', () => {
           fileSize: 5000000,
           metadataHash: metadataHashOld1,
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Old Album/track1.mp3',
           serverRootPath: '/music/lib/lib/', // stored at sync time
         },
@@ -2864,7 +2864,7 @@ describe('Server Root Path - Original Path Usage', () => {
           fileSize: 5000000,
           metadataHash: metadataHashOld2,
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Old Album/track2.mp3',
           serverRootPath: '/music/lib/lib/', // stored at sync time
         },
@@ -2956,7 +2956,7 @@ describe('Server Root Path - Original Path Usage', () => {
           fileSize: 5000000,
           metadataHash: metadataHashOld1,
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Old Album/track1.mp3',
           serverRootPath: '/music/lib/lib/', // stored at sync time
         },
@@ -2967,7 +2967,7 @@ describe('Server Root Path - Original Path Usage', () => {
           fileSize: 5000000,
           metadataHash: metadataHashOld2,
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Old Album/track2.mp3',
           serverRootPath: '/music/lib/lib/', // stored at sync time
         },
@@ -3136,7 +3136,7 @@ describe('Server Root Path - Original Path Usage', () => {
           fileSize: 5000000,
           metadataHash: metadataHash1,
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: null, // legacy: never stored
           serverRootPath: null, // legacy: NULL from v1 migration
         },
@@ -3147,7 +3147,7 @@ describe('Server Root Path - Original Path Usage', () => {
           fileSize: 5000000,
           metadataHash: metadataHash2,
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: null, // legacy: never stored
           serverRootPath: null, // legacy: NULL from v1 migration
         },
@@ -3211,7 +3211,7 @@ describe('Server Root Path - Original Path Usage', () => {
           fileSize: 5000000,
           metadataHash: '1d68c7ded0780462',
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Album/track1.mp3',
           serverRootPath: '/music/lib/lib/', // stored at sync time (v2)
         },
@@ -4976,7 +4976,7 @@ describe('strip embed cover when switching to companion mode (AC-2)', () => {
       fileSize: 100,
       metadataHash: 'abc123def456abc1', // matches current track metadata hash
       coverArtMode: 'embed' as const,
-      encodedBitrate: '192k',
+      encodedBitrate: null,
       serverPath: '/music/Artist/Album/track.mp3',
       serverRootPath: '/music/',
     };
@@ -7579,7 +7579,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
       fileSize: 5_000_000,
       metadataHash: overrides.metadataHash ?? HASH_0705,
       coverArtMode: 'embed',
-      encodedBitrate: '192k',
+      encodedBitrate: null,
       id3TagVersion: 'v2.4',
       serverPath: '/music/Artist/Album/track.mp3',
       serverRootPath: null,
@@ -8154,7 +8154,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
           fileSize: 5000000,
           metadataHash: metadataHash1,
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Album/track1.mp3',
           serverRootPath: '/music/lib/lib/',
         },
@@ -8165,7 +8165,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
           fileSize: 5000000,
           metadataHash: metadataHash2,
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Album/track2.mp3',
           serverRootPath: '/music/lib/lib/',
         },
@@ -8176,7 +8176,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
           fileSize: 5000000,
           metadataHash: metadataHash3,
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Album/track3.mp3',
           serverRootPath: '/music/lib/lib/',
         },
@@ -8263,7 +8263,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
           fileSize: 5000000,
           metadataHash: '1d68c7ded0780462',
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Album/track1.mp3',
           serverRootPath: '/music/lib/lib/',
         },
@@ -8274,7 +8274,7 @@ describe('ORAIN-0705: defensive sync on formatted/wiped device', () => {
           fileSize: 5000000,
           metadataHash: 'cea9f581fa108bca',
           coverArtMode: 'embed',
-          encodedBitrate: '192k',
+          encodedBitrate: null,
           serverPath: '/music/lib/lib/Artist/Album/track2.mp3',
           serverRootPath: '/music/lib/lib/',
         },
