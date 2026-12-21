@@ -6,6 +6,8 @@ import { render, screen, act, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
 import App from './App';
 
+const stored = new Map<string, object>();
+
 const mockApi = {
   checkForUpdates: vi.fn().mockResolvedValue(null),
   logWarn: vi.fn(),
@@ -21,6 +23,18 @@ const mockApi = {
   estimateSize: vi.fn().mockResolvedValue({ trackCount: 0, totalBytes: 0, formatBreakdown: {} }),
   onSyncProgress: vi.fn().mockReturnValue(() => {}),
   getDeviceSyncInfo: vi.fn().mockResolvedValue(null),
+  // Answers like the database: defaults plus what was saved for that path
+  getDeviceSettings: vi.fn(async (path: string) => ({
+    convertToMp3: false,
+    bitrate: '192k',
+    coverArtMode: 'embed',
+    id3TagVersion: 'v2.4',
+    ...stored.get(path),
+  })),
+  saveDeviceSettings: vi.fn(async (path: string, patch: object) => {
+    stored.set(path, { ...stored.get(path), ...patch });
+    return true;
+  }),
   isFfmpegAvailable: vi.fn().mockResolvedValue(true),
   getVersion: vi.fn().mockResolvedValue('0.0.0'),
   getDeviceId: vi.fn().mockResolvedValue('device-id'),
@@ -52,7 +66,10 @@ beforeAll(() => {
     }),
   }) as unknown as typeof fetch;
 });
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  localStorage.clear();
+  stored.clear();
+});
 
 const destination = (path: string) =>
   screen

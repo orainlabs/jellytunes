@@ -169,6 +169,9 @@ import {
   recordSyncCompleted,
   getSyncedItems,
   getDeviceSyncInfo,
+  getDeviceSettings,
+  saveDeviceSettings,
+  type DeviceSettings,
   getRecentSyncHistory,
   removeSyncedItemRows,
   removeSyncedTracks,
@@ -1534,6 +1537,26 @@ ipcMain.handle('sync:getDeviceInfo', (_event, mountPoint: string) => {
     return null;
   }
 });
+ipcMain.handle('device:getSettings', (_event, mountPoint: string) => {
+  try {
+    return getDeviceSettings(mountPoint);
+  } catch (error) {
+    logSyncError(log, 'getDeviceSettings error', error);
+    return null;
+  }
+});
+ipcMain.handle(
+  'device:saveSettings',
+  (_event, mountPoint: string, patch: Partial<DeviceSettings>) => {
+    try {
+      saveDeviceSettings(mountPoint, patch);
+      return true;
+    } catch (error) {
+      logSyncError(log, 'saveDeviceSettings error', error);
+      return false;
+    }
+  },
+);
 ipcMain.handle('sync:getHistory', () => {
   try {
     return getRecentSyncHistory(20);

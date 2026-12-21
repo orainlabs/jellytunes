@@ -15,6 +15,7 @@
 - Quitting JellyTunes right after opening it could leave the process running in the background. It now exits. Found on Linux.
 - A detected drive that you also added with "Add folder" is listed once, under Devices, not a second time under Folders.
 - One album that was deleted on the server no longer makes the other selected albums fail to load. A selected item that cannot be loaded is no longer counted as removed in the preview.
+- **Each device keeps its own sync settings** ([#70](https://github.com/orainlabs/jellytunes/issues/70)). A detected drive that was never added with "Add folder" forgot MP3 conversion, bitrate, cover art and legacy ID3 tags, or took them from the device you had open before. On a device that was synced but has no saved choice, the settings are read from what was synced to it.
 
 ## [0.7.3] — 2026-12-21
 

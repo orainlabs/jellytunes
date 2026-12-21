@@ -85,6 +85,13 @@ export interface MockWindowApi {
     totalBytes: number;
     syncCount: number;
   } | null>;
+  getDeviceSettings: (mountPoint: string) => Promise<{
+    convertToMp3: boolean;
+    bitrate: '128k' | '192k' | '320k';
+    coverArtMode: 'off' | 'embed' | 'companion';
+    id3TagVersion: 'v2.4' | 'v2.3';
+  } | null>;
+  saveDeviceSettings: (mountPoint: string, patch: object) => Promise<boolean>;
   getSyncHistory: () => Promise<
     Array<{
       id: number;
@@ -187,6 +194,8 @@ export function createMockWindowApi(overrides?: Partial<MockWindowApi>): MockWin
     getFolderStats: () => Promise.resolve({ exists: false }),
     estimateSize: () => Promise.resolve({ trackCount: 0, totalBytes: 0, formatBreakdown: {} }),
     getDeviceSyncInfo: () => Promise.resolve(null),
+    getDeviceSettings: () => Promise.resolve(null),
+    saveDeviceSettings: () => Promise.resolve(true),
     getSyncHistory: () => Promise.resolve([]),
     getSyncedItems: () => Promise.resolve([]),
     analyzeDiff: () =>
