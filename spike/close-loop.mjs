@@ -22,7 +22,7 @@ const sh = (cmd) => {
 
 let hangs = 0;
 let lateLoads = 0;
-for (let i = 0; i < RUNS && hangs < 3; i++) {
+for (let i = 0; i < RUNS && hangs < 5; i++) {
   const dir = mkdtempSync(join(tmpdir(), 'jt-loop-'));
   const db = new DatabaseSync(join(dir, 'jellytunes.db'));
   db.exec(sql);
@@ -44,9 +44,9 @@ for (let i = 0; i < RUNS && hangs < 3; i++) {
   if (!closed) {
     hangs++;
     console.log(`=== HANG at run ${i}, pid ${pid}`);
-    console.log(log);
-    sh(`ps -T -o pid,tid,stat,wchan:32,comm -p ${pid}`);
-    sh(`sudo gdb -p ${pid} -batch -ex "thread apply all bt 14" 2>&1`);
+    console.log(log.split('\n').filter((l) => l.includes('TRACE')).join('\n'));
+    if (hangs === 1) sh(`ps -T -o pid,tid,stat,wchan:32,comm -p ${pid}`);
+    if (hangs === 1) sh(`sudo gdb -p ${pid} -batch -ex "thread apply all bt 14" 2>&1`);
     app.process().kill('SIGKILL');
   }
   rmSync(dir, { recursive: true, force: true });

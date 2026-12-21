@@ -39,6 +39,15 @@ let initialMountpointPaths = new Set<string>();
 // `stopDeviceWatcher` also bumps it so a stop during the gap cancels the
 // in-flight start without affecting the new generation.
 let watcherGeneration = 0;
+let shutDown = false;
+let traceSeq = 0;
+const trace = (msg: string): void =>
+  log.info(`TRACE seq=${++traceSeq} gen=${watcherGeneration} shutDown=${shutDown} ${msg}`);
+export function shutdownDeviceWatcher(): void {
+  if (process.env.JT_SPIKE_FIX) shutDown = true;
+  trace('shutdown');
+  stopDeviceWatcher();
+}
 
 // Polling backup state (runs alongside usb-detection to detect mount/unmount without disconnect)
 const POLL_INTERVAL_MS = 15000;
@@ -93,6 +102,8 @@ export async function startDeviceWatcher(
   listUsbDevices: () => Promise<UsbDevice[]>,
   isSnap: boolean,
 ): Promise<void> {
+  trace('start entered');
+  if (shutDown) return;
   // Guard against double-start
   if (monitoringActive) stopDeviceWatcher();
 
@@ -164,6 +175,7 @@ async function startEventBasedWatcher(
 
   initialMountpointPaths = new Set(seed.flatMap((d) => d.mountpoints.map((mp) => mp.path)));
 
+  trace(`startMonitoring myGeneration=${myGeneration}`);
   usbDetection.startMonitoring();
 
   async function checkAndEmitAttach(

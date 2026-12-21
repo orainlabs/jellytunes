@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       matrix:
-        n: [1, 2]
+        fix: ['', '1']
     steps:
       - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
       - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093
@@ -24,3 +24,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: xvfb-run -a node spike/close-loop.mjs
+        env:
+          JT_SPIKE_FIX: ${{ matrix.fix }}
