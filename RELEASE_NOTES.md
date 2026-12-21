@@ -10,7 +10,7 @@ This release is about not losing files. If you keep your own music, playlists or
 
 ### What's fixed
 
-**Your files are safe** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). 0.7.2 could overwrite or delete files you had put on the device yourself: a file at the same path, the same song in another format, a playlist with the same name, or the other files in a folder that had no music left. It no longer does.
+**Your files are safe**. 0.7.2 could overwrite or delete files you had put on the device yourself: a file at the same path, the same song in another format, a playlist with the same name, or the other files in a folder that had no music left. It no longer does.
 
 **A failed sync no longer leaves cut files.** Each file is written under a temporary name, checked, then renamed. A full disk, a cancel or a crashed conversion leaves the old file in place. An unplugged drive can still lose data that the system had not written out yet.
 

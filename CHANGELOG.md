@@ -6,10 +6,10 @@
 
 ### Data safety
 
-- **JellyTunes only changes files it wrote** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). A file already on the device that JellyTunes has no record of, or whose size changed since it was written, is no longer overwritten, retagged, re-encoded, moved or deleted. This covers audio, `.lrc`, `cover.jpg` and playlists. The sync summary shows how many files were left as they were. 0.7.2 overwrote a file of a different size at the same path, and deleted files with the same name in another audio format.
+- **JellyTunes only changes files it wrote**. A file already on the device that JellyTunes has no record of, or whose size changed since it was written, is no longer overwritten, retagged, re-encoded, moved or deleted. This covers audio, `.lrc`, `cover.jpg` and playlists. The sync summary shows how many files were left as they were. 0.7.2 overwrote a file of a different size at the same path, and deleted files with the same name in another audio format.
 - **Removing items deletes only what a sync recorded.** 0.7.2 deleted whatever sat at the path it derived from the server, any same-name playlist, and every non-music file in a folder left without music. Now a folder is emptied only of OS files such as `.DS_Store` and `Thumbs.db`. If the sync records or a playlist on the device cannot be read, nothing is removed and the reason is shown.
 - **Switching lyrics to "Embed" removes only the `.lrc` files that earlier syncs wrote**, not every `.lrc` with a matching name.
-- **Files are written under a temporary name, checked, then renamed** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). A full disk, a cancelled sync or a crashed conversion no longer leaves a cut file under the real name, or removes the old file with nothing to replace it. An unplugged drive can still lose data that the system had not written out yet.
+- **Files are written under a temporary name, checked, then renamed**. A full disk, a cancelled sync or a crashed conversion no longer leaves a cut file under the real name, or removes the old file with nothing to replace it. An unplugged drive can still lose data that the system had not written out yet.
 - **Known limit.** If the drive letter or mount path changes, or the database is lost, files from earlier syncs are not recognised. They are kept, not updated or removed, and counted in the summary.
 
 ### Changed
