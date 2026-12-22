@@ -31,6 +31,9 @@ import { SnapPermissionsBanner } from './components/SnapPermissionsBanner';
 import { NoSessionStorageBanner } from './components/NoSessionStorageBanner';
 
 import { useDevices } from './hooks/useDevices';
+import { useKnownDevices } from './hooks/useKnownDevices';
+import { useIsNotWritable } from './hooks/useIsNotWritable';
+import { KnownDevicesModal } from './components/KnownDevicesModal';
 import { useSnapPermissions } from './hooks/useSnapPermissions';
 import { useTabSearch, UseTabSearchProvider } from './hooks/useTabSearch';
 import { useDeviceSelections } from './hooks/useDeviceSelections';
@@ -375,6 +378,8 @@ function AppConnected({
   };
 
   const getDestinationName = (path: string): string => {
+    const custom = knownDevices.customNames.get(path);
+    if (custom) return custom;
     const usbMatch = usbDevices
       .flatMap((d) =>
         d.mountpoints.map((mp) => ({
@@ -505,6 +510,31 @@ function AppConnected({
     }
   }, [lib, deviceSelections]);
 
+  const knownDevices = useKnownDevices(
+    [
+      ...usbDevices.flatMap((d) =>
+        d.mountpoints.map((mp) => ({ path: mp.path, label: d.displayName })),
+      ),
+      ...savedDestinations
+        .filter((d) => !isUsbDevice(d.path))
+        .map((d) => ({ path: d.path, label: d.name })),
+    ],
+    sync.isSyncing,
+  );
+  const [showKnownDevices, setShowKnownDevices] = useState(false);
+  const isNotWritable = useIsNotWritable(deviceSelections.activeDevicePath);
+  const forgetKnownDevice = async (id: number) => {
+    const device = knownDevices.devices.find((d) => d.id === id);
+    await knownDevices.forget(id);
+    if (!device?.connected) return;
+    // What is shown for that drive was read from the record just deleted
+    deviceSelections.removeDevice(device.path);
+    if (deviceSelections.activeDevicePath === device.path) {
+      setActiveSection('library');
+      sync.setSyncFolder(null);
+    }
+  };
+
   // While a sync is running, lock the view to the syncing device
   const effectiveSection = sync.isSyncing ? 'device' : activeSection;
   const effectiveDevicePath =
@@ -534,6 +564,8 @@ function AppConnected({
           onLibraryTab={handleLibraryTab}
           usbDevices={usbDevices}
           savedDestinations={savedDestinations}
+          customNames={knownDevices.customNames}
+          onShowKnownDevices={() => setShowKnownDevices(true)}
           onDestinationClick={handleDestinationClick}
           onAddFolder={handleAddFolder}
           onRefreshDevices={refreshDevices}
@@ -600,6 +632,7 @@ function AppConnected({
               <DeviceSyncPanel
                 destinationPath={effectiveDevicePath}
                 destinationName={getDestinationName(effectiveDevicePath)}
+                isNotWritable={isNotWritable}
                 isUsbDevice={isUsbDevice(effectiveDevicePath)}
                 isSaved={isSavedDestination(effectiveDevicePath)}
                 convertToMp3={sync.convertToMp3}
@@ -707,6 +740,15 @@ function AppConnected({
         onGoToDevice={() => setActiveSection('device')}
         isSyncing={sync.isSyncing}
       />
+
+      {showKnownDevices && (
+        <KnownDevicesModal
+          devices={knownDevices.devices}
+          onRename={(id, name) => void knownDevices.rename(id, name)}
+          onForget={(id) => void forgetKnownDevice(id)}
+          onClose={() => setShowKnownDevices(false)}
+        />
+      )}
 
       {sync.syncSuccessData && (
         <SyncSuccessModal

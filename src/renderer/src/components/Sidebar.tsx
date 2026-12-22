@@ -8,6 +8,7 @@ import {
   Folder,
   Plus,
   RotateCcw,
+  History,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -47,6 +48,9 @@ interface SidebarProps {
   isSyncing?: boolean;
   usbDevices: UsbDevice[];
   savedDestinations: SavedDestination[];
+  /** Names the user gave to connected devices, by path */
+  customNames?: Map<string, string>;
+  onShowKnownDevices?: () => void;
 }
 
 export function Sidebar({
@@ -70,6 +74,8 @@ export function Sidebar({
   isSyncing,
   usbDevices,
   savedDestinations,
+  customNames,
+  onShowKnownDevices,
 }: SidebarProps): JSX.Element {
   const [modalDest, setModalDest] = useState<SavedDestination | null>(null);
 
@@ -219,10 +225,18 @@ export function Sidebar({
               className={destClass(path)}
             >
               <HardDrive className="w-4 h-4 flex-shrink-0" />
-              <span className="truncate">{name}</span>
+              <span className="truncate">{customNames?.get(path) ?? name}</span>
             </button>
           ))}
         </nav>
+        <button
+          data-testid="known-devices-button"
+          onClick={onShowKnownDevices}
+          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-body-md text-on_surface_variant hover:text-on_surface hover:bg-surface_container_high transition-colors mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <History className="w-4 h-4 flex-shrink-0" />
+          Known devices
+        </button>
 
         {/* Divider + Folders section */}
         {(hasDevices || hasFolders) && <div className="border-t border-outline_variant my-2" />}
@@ -242,7 +256,7 @@ export function Sidebar({
                       className={`${destClass(dest.path)} pr-7`}
                     >
                       <Folder className="w-4 h-4 flex-shrink-0" />
-                      <span className="truncate">{dest.name}</span>
+                      <span className="truncate">{customNames?.get(dest.path) ?? dest.name}</span>
                     </button>
                     <button
                       onClick={(e) => {
@@ -275,7 +289,7 @@ export function Sidebar({
       {/* Shared remove modal */}
       {modalDest && (
         <RemoveFolderModal
-          name={modalDest.name}
+          name={customNames?.get(modalDest.path) ?? modalDest.name}
           path={modalDest.path}
           onCancel={() => setModalDest(null)}
           onConfirm={(deleteFiles) => {

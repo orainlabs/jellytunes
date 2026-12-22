@@ -768,3 +768,17 @@ describe('DeviceSyncPanel', () => {
     });
   });
 });
+
+describe('DeviceSyncPanel: a device that cannot be written to', () => {
+  it('says so when the device is opened', async () => {
+    await renderPanelAndSettle({ isNotWritable: true });
+    expect(screen.getByRole('alert').textContent).toContain(
+      'JellyTunes cannot write to this device',
+    );
+  });
+
+  it('says nothing otherwise', async () => {
+    await renderPanelAndSettle();
+    expect(screen.queryByText(/cannot write to this device/)).toBeNull();
+  });
+});

@@ -46,6 +46,7 @@ interface SyncItem {
 interface DeviceSyncPanelProps {
   destinationPath: string;
   destinationName: string;
+  isNotWritable?: boolean;
   isUsbDevice: boolean;
   isSaved: boolean;
   convertToMp3: boolean;
@@ -123,6 +124,7 @@ const STATE_TEXT: Record<ItemState, string> = {
 export function DeviceSyncPanel({
   destinationPath,
   destinationName,
+  isNotWritable,
   isUsbDevice,
   isSaved,
   convertToMp3,
@@ -370,6 +372,16 @@ export function DeviceSyncPanel({
                 onRemoveDestination?.(deleteFiles);
               }}
             />
+          )}
+
+          {isNotWritable && (
+            <div
+              role="alert"
+              className="bg-warning_container text-warning border border-warning/30 rounded-xl p-3 mb-4 text-body-md"
+            >
+              JellyTunes cannot write to this device. Check that it is not read-only or
+              write-protected.
+            </div>
           )}
 
           {/* Space bar */}

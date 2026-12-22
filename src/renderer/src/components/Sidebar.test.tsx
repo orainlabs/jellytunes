@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
 import { Sidebar } from './Sidebar';
@@ -266,6 +266,44 @@ describe('Sidebar', () => {
       expect(screen.getAllByTestId('device-item')).toHaveLength(1);
       expect(screen.getByText('music')).toBeInTheDocument();
       expect(screen.getByText('Folders')).toBeInTheDocument();
+    });
+  });
+
+  describe('named devices', () => {
+    const usb: UsbDevice[] = [
+      {
+        device: '/dev/sdb1',
+        displayName: 'SANDISK',
+        size: 0,
+        mountpoints: [{ path: '/mnt/stick' }],
+        isRemovable: true,
+      },
+    ];
+    const saved: SavedDestination[] = [{ id: '1', name: 'music', path: '/mnt/music' }];
+
+    it('shows the name the user gave, for drives and folders', () => {
+      const customNames = new Map([
+        ['/mnt/stick', 'Car'],
+        ['/mnt/music', 'NAS copy'],
+      ]);
+      render(
+        <Sidebar
+          {...defaultProps}
+          usbDevices={usb}
+          savedDestinations={saved}
+          customNames={customNames}
+        />,
+      );
+      expect(screen.getByText('Car')).toBeInTheDocument();
+      expect(screen.getByText('NAS copy')).toBeInTheDocument();
+      expect(screen.queryByText('SANDISK')).not.toBeInTheDocument();
+    });
+
+    it('opens the list of known devices', () => {
+      const onShowKnownDevices = vi.fn();
+      render(<Sidebar {...defaultProps} onShowKnownDevices={onShowKnownDevices} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Known devices' }));
+      expect(onShowKnownDevices).toHaveBeenCalled();
     });
   });
 });
