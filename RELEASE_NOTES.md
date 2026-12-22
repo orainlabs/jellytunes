@@ -14,7 +14,7 @@ JellyTunes now tells devices apart, even when they share a drive letter or mount
 
 ### What's new
 
-- **Known devices** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). A list in the sidebar shows every device JellyTunes has synced to, connected or not. Name a device, or forget it. Forgetting changes no file on the device, and the music there is then treated as yours.
+- **Known devices** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). A list in the sidebar shows the devices JellyTunes has synced to, connected or not. A device you synced with an earlier version appears after its next sync. Name a device, or forget it. Forgetting changes no file on the device, and the music there is then treated as yours.
 - **Remove tracks that are gone from the server** ([#57](https://github.com/orainlabs/jellytunes/issues/57)). The sync preview lists deleted and renamed tracks, and Confirm removes them. Only files that a sync wrote and nobody changed. If a whole folder is gone from the server, nothing in it is removed unless you tick it.
 - **Legacy ID3 tags** for older players that cannot read ID3v2.4, set per device ([#29](https://github.com/orainlabs/jellytunes/pull/29), thanks @russelljennings).
 - A device that cannot be written to says so when you open it. On Windows a write-protected card may not be detected.

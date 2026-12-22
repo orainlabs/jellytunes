@@ -6,7 +6,7 @@
 
 ### Added
 
-- **Known devices** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). A list in the sidebar shows every device JellyTunes has synced to, connected or not. Give each one a name, or forget one you no longer use. Forgetting deletes only JellyTunes' record: no file on the device is changed, and the music already there is then treated as yours. Names are kept on the computer, not written to the device.
+- **Known devices** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). A list in the sidebar shows the devices JellyTunes has synced to, connected or not. A device you synced with an earlier version appears after its next sync. Give each one a name, or forget one you no longer use. Forgetting deletes only JellyTunes' record: no file on the device is changed, and the music already there is then treated as yours. Names are kept on the computer, not written to the device.
 - A device that cannot be written to says so when you open it, not one failed track at a time. On Windows a write-protected card may not be detected.
 - **Legacy ID3 tags**, a switch per device for older players that cannot read ID3v2.4 ([#29](https://github.com/orainlabs/jellytunes/pull/29), thanks @russelljennings). MP3 files are written with ID3v2.3. Turning it on or off rewrites the tags of the MP3 files already synced to that device.
 - **Tracks deleted or renamed on the server can be removed from the device** ([#57](https://github.com/orainlabs/jellytunes/issues/57)). The sync preview lists them and Confirm removes them. Only files a sync wrote and nobody changed. If a whole folder is gone from the server, nothing in it is removed unless you tick it.
