@@ -6,11 +6,14 @@
  */
 
 import { app } from 'electron';
+import fs from 'fs';
 import Database from 'better-sqlite3';
 import path from 'path';
 import log from 'electron-log';
 
 let db: Database.Database | null = null;
+/** Identity of the device at each path, as last read from its marker (#22). */
+const bindings = new Map<string, string | null>();
 
 export interface SyncHistoryEntry {
   id: number;
@@ -184,7 +187,54 @@ export function initDatabase(): void {
     }
   }
 
+  addDeviceIdentity(db, dbPath);
+
   log.info('Database ready');
+}
+
+/**
+ * `devices.uid`, and several devices on one mount point. SQLite cannot drop a
+ * UNIQUE constraint, so the table is rebuilt, after a copy of the database.
+ */
+function addDeviceIdentity(database: Database.Database, dbPath: string): void {
+  if (columnExists(database, 'devices', 'uid')) return;
+  const count = () =>
+    (database.prepare('SELECT COUNT(*) AS n FROM devices').get() as { n: number }).n;
+  const before = count();
+  if (before > 0) {
+    const backup = `${dbPath}.bak-${app.getVersion()}`;
+    if (!fs.existsSync(backup)) database.prepare('VACUUM INTO ?').run(backup);
+  }
+
+  const columns =
+    'id, mount_point, name, last_sync_at, convert_to_mp3, bitrate, cover_art_mode, id3_tag_version';
+  database.pragma('foreign_keys = OFF');
+  try {
+    database.transaction(() => {
+      database.exec(`
+        CREATE TABLE devices_new (
+          id              INTEGER PRIMARY KEY AUTOINCREMENT,
+          mount_point     TEXT NOT NULL,
+          name            TEXT,
+          last_sync_at    TEXT,
+          convert_to_mp3  INTEGER,
+          bitrate         TEXT,
+          cover_art_mode  TEXT,
+          id3_tag_version TEXT,
+          uid             TEXT UNIQUE
+        );
+        INSERT INTO devices_new (${columns}) SELECT ${columns} FROM devices;
+        DROP TABLE devices;
+        ALTER TABLE devices_new RENAME TO devices;
+        CREATE INDEX idx_devices_mount_point ON devices(mount_point);
+      `);
+      if (database.prepare('PRAGMA foreign_key_check').all().length > 0 || count() !== before) {
+        throw new Error('devices table rebuild does not match the original');
+      }
+    })();
+  } finally {
+    database.pragma('foreign_keys = ON');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -210,11 +260,104 @@ function requireDb(): Database.Database {
 // Devices
 // ---------------------------------------------------------------------------
 
+/**
+ * The row holding the state of what is at `mountPoint` now: the bound identity,
+ * or the row of that path that belongs to no identified device.
+ */
+function findDevice(mountPoint: string): { id: number; last_sync_at: string | null } | undefined {
+  const uid = bindings.get(mountPoint);
+  const statement = requireDb().prepare(
+    `SELECT id, last_sync_at FROM devices WHERE ${uid ? 'uid = ?' : 'mount_point = ? AND uid IS NULL'}`,
+  );
+  return statement.get(uid ?? mountPoint) as
+    { id: number; last_sync_at: string | null } | undefined;
+}
+
+/**
+ * Say which device is at `mountPoint` (null: not identified). A device last seen
+ * on another path gets its records moved before anything can read them.
+ */
+export function bindDevice(
+  mountPoint: string,
+  uid: string | null,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (uid) moveRecords(uid, mountPoint, platform);
+  bindings.set(mountPoint, uid);
+}
+
+function moveRecords(uid: string, mountPoint: string, platform: NodeJS.Platform): void {
+  const database = requireDb();
+  const device = database.prepare('SELECT id, mount_point FROM devices WHERE uid = ?').get(uid) as
+    { id: number; mount_point: string } | undefined;
+  if (!device || device.mount_point === mountPoint) return;
+
+  const from = device.mount_point.replace(/[\\/]+$/, '');
+  const to = mountPoint.replace(/[\\/]+$/, '');
+  const comparable = (value: string) => {
+    const slashed = value.replace(/\\/g, '/');
+    return platform === 'win32' ? slashed.toLowerCase() : slashed;
+  };
+  const prefix = comparable(from);
+  const tracks = database
+    .prepare('SELECT id, destination_path AS path FROM synced_tracks WHERE device_id = ?')
+    .all(device.id) as { id: number; path: string }[];
+  const update = database.prepare('UPDATE synced_tracks SET destination_path = ? WHERE id = ?');
+
+  database.transaction(() => {
+    for (const track of tracks) {
+      if (comparable(track.path).startsWith(`${prefix}/`)) {
+        update.run(to + track.path.slice(from.length), track.id);
+      }
+    }
+    database
+      .prepare('UPDATE synced_files SET destination_path = ? WHERE device_id = ?')
+      .run(mountPoint, device.id);
+    database.prepare('UPDATE devices SET mount_point = ? WHERE id = ?').run(mountPoint, device.id);
+  })();
+}
+
+export function isKnownDevice(uid: string): boolean {
+  return requireDb().prepare('SELECT id FROM devices WHERE uid = ?').get(uid) !== undefined;
+}
+
+/**
+ * The track records of the state saved for `mountPoint` that no identified
+ * device has claimed; null when there is no such state.
+ */
+export function getUnclaimedRecords(
+  mountPoint: string,
+): { destinationPath: string; writtenSize: number | null }[] | null {
+  const database = requireDb();
+  const device = database
+    .prepare('SELECT id FROM devices WHERE mount_point = ? AND uid IS NULL')
+    .get(mountPoint) as { id: number } | undefined;
+  if (!device) return null;
+  return database
+    .prepare(
+      `SELECT destination_path AS destinationPath, written_size AS writtenSize
+       FROM synced_tracks WHERE device_id = ?`,
+    )
+    .all(device.id) as { destinationPath: string; writtenSize: number | null }[];
+}
+
+/** Give that state to the device with this identity. */
+export function claimDevice(mountPoint: string, uid: string): void {
+  requireDb()
+    .prepare('UPDATE devices SET uid = ? WHERE mount_point = ? AND uid IS NULL')
+    .run(uid, mountPoint);
+}
+
+function insertDevice(mountPoint: string, name?: string): number {
+  const result = requireDb()
+    .prepare('INSERT INTO devices (mount_point, name, uid) VALUES (?, ?, ?)')
+    .run(mountPoint, name ?? mountPoint, bindings.get(mountPoint) ?? null);
+  return Number(result.lastInsertRowid);
+}
+
 function upsertDevice(mountPoint: string, name?: string): number {
   const database = requireDb();
-  const existing = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const existing = findDevice(mountPoint);
 
   if (existing) {
     database
@@ -225,10 +368,7 @@ function upsertDevice(mountPoint: string, name?: string): number {
     return existing.id;
   }
 
-  const result = database
-    .prepare('INSERT INTO devices (mount_point, name) VALUES (?, ?)')
-    .run(mountPoint, name ?? mountPoint);
-  return result.lastInsertRowid as number;
+  return insertDevice(mountPoint, name);
 }
 
 // ---------------------------------------------------------------------------
@@ -270,12 +410,13 @@ function mostCommon(
  * synced tracks show, otherwise the app defaults. Never another destination's.
  */
 export function getDeviceSettings(mountPoint: string): DeviceSettings {
+  const found = findDevice(mountPoint);
   const device = requireDb()
     .prepare(
       `SELECT id, convert_to_mp3, bitrate, cover_art_mode, id3_tag_version
-       FROM devices WHERE mount_point = ?`,
+       FROM devices WHERE id = ?`,
     )
-    .get(mountPoint) as
+    .get(found?.id ?? -1) as
     | {
         id: number;
         convert_to_mp3: number | null;
@@ -308,9 +449,7 @@ export function getDeviceSettings(mountPoint: string): DeviceSettings {
 /** Stores the given settings of a destination; unknown values are ignored. */
 export function saveDeviceSettings(mountPoint: string, patch: Partial<DeviceSettings>): void {
   const database = requireDb();
-  database
-    .prepare('INSERT OR IGNORE INTO devices (mount_point, name) VALUES (?, ?)')
-    .run(mountPoint, mountPoint);
+  const deviceId = findDevice(mountPoint)?.id ?? insertDevice(mountPoint);
   database
     .prepare(
       `UPDATE devices SET
@@ -318,14 +457,14 @@ export function saveDeviceSettings(mountPoint: string, patch: Partial<DeviceSett
          bitrate = COALESCE(?, bitrate),
          cover_art_mode = COALESCE(?, cover_art_mode),
          id3_tag_version = COALESCE(?, id3_tag_version)
-       WHERE mount_point = ?`,
+       WHERE id = ?`,
     )
     .run(
       typeof patch.convertToMp3 === 'boolean' ? Number(patch.convertToMp3) : null,
       oneOf(BITRATES, patch.bitrate) ?? null,
       oneOf(COVER_ART_MODES, patch.coverArtMode) ?? null,
       oneOf(ID3_TAG_VERSIONS, patch.id3TagVersion) ?? null,
-      mountPoint,
+      deviceId,
     );
 }
 
@@ -372,9 +511,7 @@ export function recordSyncCompleted(
 
 export function getSyncedItemIds(mountPoint: string): Set<string> {
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return new Set();
 
   const rows = database
@@ -386,9 +523,7 @@ export function getSyncedItemIds(mountPoint: string): Set<string> {
 /** Items recorded before playlist files carried a marker (see the migration). */
 export function getItemIdsPredatingPlaylistMarker(mountPoint: string): Set<string> {
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return new Set();
   const rows = database
     .prepare('SELECT item_id FROM synced_files WHERE device_id = ? AND predates_marker = 1')
@@ -398,9 +533,7 @@ export function getItemIdsPredatingPlaylistMarker(mountPoint: string): Set<strin
 
 export function getSyncedItems(mountPoint: string): SyncedItemInfo[] {
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return [];
 
   const rows = database
@@ -415,9 +548,7 @@ export function getSyncedItems(mountPoint: string): SyncedItemInfo[] {
 
 export function getDeviceSyncInfo(mountPoint: string): DeviceSyncInfo {
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id, last_sync_at FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number; last_sync_at: string } | undefined;
+  const device = findDevice(mountPoint);
 
   if (!device) return { lastSync: null, totalTracks: 0, totalBytes: 0, syncCount: 0 };
 
@@ -471,9 +602,7 @@ export function getRecentSyncHistory(limit = 10): SyncHistoryEntry[] {
 export function removeSyncedItemRows(mountPoint: string, itemIds: string[]): void {
   if (itemIds.length === 0) return;
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return;
   const stmt = database.prepare('DELETE FROM synced_files WHERE device_id = ? AND item_id = ?');
   database.transaction((ids: string[]) => {
@@ -487,9 +616,7 @@ export function removeSyncedItemRows(mountPoint: string, itemIds: string[]): voi
 export function removeSyncedTracks(mountPoint: string, trackIds: string[]): void {
   if (trackIds.length === 0) return;
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return;
   const stmt = database.prepare('DELETE FROM synced_tracks WHERE device_id = ? AND track_id = ?');
   database.transaction((ids: string[]) => {
@@ -500,9 +627,7 @@ export function removeSyncedTracks(mountPoint: string, trackIds: string[]): void
 export function removeSyncedItems(mountPoint: string, itemIds: string[]): void {
   if (itemIds.length === 0) return;
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return;
 
   const stmtFiles = database.prepare(
@@ -522,9 +647,7 @@ export function removeSyncedItems(mountPoint: string, itemIds: string[]): void {
 
 export function clearDestinationRecords(mountPoint: string): void {
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return;
   database.transaction(() => {
     database.prepare('DELETE FROM synced_files WHERE device_id = ?').run(device.id);
@@ -621,9 +744,7 @@ export function updateSyncedTrackSizes(
   }
   if (columns.length === 0) return;
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return;
   database
     .prepare(
@@ -638,9 +759,7 @@ export function updateSyncedTrackSizes(
  */
 export function getSyncedTracksForDevice(mountPoint: string): SyncedTrackRecord[] {
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return [];
 
   const rows = database
@@ -668,9 +787,7 @@ export function getSyncedTracksForDevice(mountPoint: string): SyncedTrackRecord[
  */
 export function getSyncedTracksForItem(mountPoint: string, itemId: string): SyncedTrackRecord[] {
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return [];
 
   return database
@@ -697,9 +814,7 @@ export function getSyncedTracksForItem(mountPoint: string, itemId: string): Sync
  */
 export function removeSyncedTracksForItem(mountPoint: string, itemId: string): void {
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return;
 
   database
@@ -712,9 +827,7 @@ export function removeSyncedTracksForItem(mountPoint: string, itemId: string): v
  */
 export function removeSyncedTrack(mountPoint: string, trackId: string): void {
   const database = requireDb();
-  const device = database
-    .prepare('SELECT id FROM devices WHERE mount_point = ?')
-    .get(mountPoint) as { id: number } | undefined;
+  const device = findDevice(mountPoint);
   if (!device) return;
 
   database

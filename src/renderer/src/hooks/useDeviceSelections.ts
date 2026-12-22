@@ -241,6 +241,17 @@ export function useDeviceSelections() {
       // Sync convertToMp3 ref so true→false transition is detected correctly
       prevConvertToMp3Ref.current = options?.convertToMp3 ?? null;
 
+      // Another drive may sit on this path now: nothing shown for the old one applies
+      if (await window.api.hasDeviceChanged?.(path)) {
+        registry.invalidateDevice(path);
+        lastActivationKeyRef.current = null;
+        setDeviceStates((prev) => {
+          const next = new Map(prev);
+          next.delete(path);
+          return next;
+        });
+      }
+
       // Skip expensive re-analysis when re-activating the same path with identical options
       const key = buildActivationKey(path, options);
       if (key === lastActivationKeyRef.current && !activatingRef.current.has(path)) {
@@ -480,6 +491,8 @@ export function useDeviceSelections() {
   const removeDevice = useCallback(
     (path: string) => {
       registry.invalidateDevice(path);
+      // The next device on this path may be another one: read it again
+      lastActivationKeyRef.current = null;
       setDeviceStates((prev) => {
         const next = new Map(prev);
         next.delete(path);

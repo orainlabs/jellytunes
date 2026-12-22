@@ -111,6 +111,11 @@ jobs:
             Write-Host "deep destination: $($deep.Length) characters, longest path $($deep.Length + $tail)"
             $env:JT_E2E_DEST = $deep
             Run-Specs 'e2-sync'
+            Remove-Item Env:JT_E2E_DEST
+
+            # Two disks that take turns on one drive letter, then one of them on another letter.
+            $env:JT_E2E_DISKS = '${{ matrix.fs }}'
+            Run-Specs 'e16-two-devices'
           } finally {
             Stop-Process -Id $server.Id -Force
             Get-Content "$env:RUNNER_TEMP\jellyfin.log" -Tail 60
