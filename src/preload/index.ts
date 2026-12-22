@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { RemovedOnServerSummary } from '../sync/removal-summary';
 import { electronAPI } from '@electron-toolkit/preload';
 
 interface UsbDevice {
@@ -95,8 +96,10 @@ const api = {
       lyricsMode?: 'off' | 'embed' | 'lrc';
       id3TagVersion?: 'v2.4' | 'v2.3';
     };
+    confirmedRemovals?: string[];
   }): Promise<{
     success: boolean;
+    tracksRemoved?: number;
     tracksCopied: number;
     tracksSkipped: number;
     tracksKeptExisting?: number;
@@ -108,6 +111,16 @@ const api = {
     errors: Array<{ trackName: string; message: string; phase?: string }>;
     totalSizeBytes?: number;
   }> => ipcRenderer.invoke('sync:start2', options),
+
+  findRemoved: (options: {
+    serverUrl: string;
+    apiKey: string;
+    userId: string;
+    itemIds: string[];
+    itemTypes: Record<string, 'artist' | 'albumArtist' | 'album' | 'playlist' | 'genre'>;
+    destinationPath: string;
+  }): Promise<{ success: boolean } & RemovedOnServerSummary> =>
+    ipcRenderer.invoke('sync:findRemoved', options),
 
   cancelSync: (): Promise<{ cancelled: boolean }> => ipcRenderer.invoke('sync:cancel'),
 

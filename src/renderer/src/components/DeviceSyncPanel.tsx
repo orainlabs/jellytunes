@@ -15,6 +15,7 @@ import type {
 } from '../appTypes';
 import type { SyncedItemInfo } from '../hooks/useDeviceSelections';
 import { SyncPreviewModal } from './SyncPreviewModal';
+import type { RemovalCheck } from '../hooks/useRemovalCheck';
 import { SyncProgressBar } from './SyncProgressBar';
 import { RemoveFolderModal } from './RemoveFolderModal';
 import { formatBytes } from '../utils/format';
@@ -71,6 +72,9 @@ interface DeviceSyncPanelProps {
   genres: Genre[];
   showPreview: boolean;
   previewData: PreviewData | null;
+  removalCheck?: RemovalCheck;
+  tickedFolders?: Set<string>;
+  onToggleRemovalFolder?: (folder: string) => void;
   syncedMusicBytes?: number;
   /**
    * Audio bytes that will exist on the device post-sync, accounting for both
@@ -138,6 +142,9 @@ export function DeviceSyncPanel({
   genres,
   showPreview,
   previewData,
+  removalCheck,
+  tickedFolders,
+  onToggleRemovalFolder,
   syncedMusicBytes,
   projectedAudioBytes,
   estimatedSizeBytes,
@@ -710,6 +717,9 @@ export function DeviceSyncPanel({
           bitrate={bitrate}
           onCancel={onCancelPreview}
           onConfirm={onConfirmSync}
+          removalCheck={removalCheck}
+          tickedFolders={tickedFolders}
+          onToggleFolder={onToggleRemovalFolder}
         />
       )}
     </div>

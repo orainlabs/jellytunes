@@ -623,6 +623,9 @@ function AppConnected({
                 genres={extGenres}
                 showPreview={sync.showPreview}
                 previewData={sync.previewData}
+                removalCheck={sync.removalCheck}
+                tickedFolders={sync.tickedFolders}
+                onToggleRemovalFolder={sync.toggleRemovalFolder}
                 syncedMusicBytes={deviceSelections.syncedMusicBytes ?? undefined}
                 projectedAudioBytes={deviceSelections.projectedAudioBytes}
                 estimatedSizeBytes={deviceSelections.estimatedSizeBytes}

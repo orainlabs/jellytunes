@@ -54,6 +54,11 @@ export interface SyncInput {
   /** Optional conversion settings */
   options?: SyncOptions;
   /**
+   * Track ids the user saw as removed on the server and accepted. A file is
+   * deleted only if its id is here and the sync still finds it gone.
+   */
+  confirmedRemovals?: string[];
+  /**
    * ORAIN-0740: correlation id emitted in `[sync-start]` and `[track-failed]`
    * log lines. Optional — SyncCore generates a random 8-char id when omitted
    * (matches the main-process pattern). Callers that already minted an id

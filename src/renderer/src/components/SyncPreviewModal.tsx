@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import type { PreviewData, Bitrate } from '../appTypes';
+import type { RemovalCheck } from '../hooks/useRemovalCheck';
 import { formatBytes, formatDuration } from '../utils/format';
 
 interface SyncPreviewModalProps {
@@ -8,6 +9,70 @@ interface SyncPreviewModalProps {
   bitrate: Bitrate;
   onCancel: () => void;
   onConfirm: () => void;
+  removalCheck?: RemovalCheck;
+  tickedFolders?: Set<string>;
+  onToggleFolder?: (folder: string) => void;
+}
+
+const countTracks = (n: number): string => `${n.toLocaleString()} ${n === 1 ? 'track' : 'tracks'}`;
+
+/** A server folder is a long path: the last two parts name it. */
+const shortFolder = (folder: string): string => folder.split(/[\\/]/).slice(-2).join('/');
+
+function RemovedOnServer({
+  check,
+  ticked,
+  onToggle,
+}: {
+  check: RemovalCheck;
+  ticked: Set<string>;
+  onToggle: (folder: string) => void;
+}): JSX.Element | null {
+  if (!check) return null;
+  if (check.status === 'checking') {
+    return (
+      <div
+        data-testid="preview-removed-on-server-checking"
+        className="text-caption text-on_surface_variant mb-4 shrink-0"
+      >
+        Checking for tracks removed from the server...
+      </div>
+    );
+  }
+  const { gone, held } = check.found;
+  if (gone.length === 0 && held.length === 0) return null;
+  const total = held.reduce(
+    (sum, f) => sum + (ticked.has(f.folder) ? f.tracks.length : 0),
+    gone.length,
+  );
+  return (
+    <div data-testid="preview-removed-on-server" className="mb-4 flex flex-col min-h-0">
+      <div className="text-body-md text-error font-medium flex justify-between items-baseline">
+        <span>Removed on the server, will be deleted from this device</span>
+        <span data-testid="preview-removed-on-server-count">{countTracks(total)}</span>
+      </div>
+      <div className="max-h-40 overflow-y-auto text-caption text-on_surface_variant">
+        {gone.map((t) => (
+          <div key={t.trackId} className="truncate">
+            {t.name}
+          </div>
+        ))}
+        {held.map((f) => (
+          <label key={f.folder} className="flex items-start gap-2 mt-2">
+            <input
+              type="checkbox"
+              checked={ticked.has(f.folder)}
+              onChange={() => onToggle(f.folder)}
+            />
+            <span>
+              Folder no longer on the server: {shortFolder(f.folder)} (
+              {countTracks(f.tracks.length)}). Tick to remove from the device.
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** Three-column layout: tracks · duration · size — fixed widths keep columns vertically aligned */
@@ -38,6 +103,9 @@ export function SyncPreviewModal({
   bitrate,
   onCancel,
   onConfirm,
+  removalCheck = null,
+  tickedFolders = new Set(),
+  onToggleFolder = () => {},
 }: SyncPreviewModalProps): JSX.Element {
   const isEstimated = data.isTrackCountEstimate ?? false;
 
@@ -156,6 +224,8 @@ export function SyncPreviewModal({
             </div>
           )}
         </div>
+
+        <RemovedOnServer check={removalCheck} ticked={tickedFolders} onToggle={onToggleFolder} />
 
         {/* Formats */}
         {Object.keys(data.formatBreakdown).length > 0 && (

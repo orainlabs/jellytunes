@@ -56,6 +56,7 @@ import {
   getSyncedItems,
   updateSyncedTrackSizes,
   type SyncedTrackRecord,
+  removeSyncedTracks,
 } from '../main/database';
 
 import {
@@ -597,6 +598,7 @@ const DOWNLOAD_STALL_TIMEOUT_MS = 30_000;
  */
 interface MockDatabase {
   getSyncedTracksForDevice: (mountPoint: string) => SyncedTrackRecord[];
+  removeSyncedTracks?: (mountPoint: string, trackIds: string[]) => void;
   updateSyncedTrackSizes?: (
     mountPoint: string,
     trackId: string,
@@ -1019,6 +1021,14 @@ class SyncCoreImpl {
         await this.cleanLrcFilesForEmbedMode(lrcSidecarsSnapshot);
       }
 
+      // Last, when the new copies and the playlists are written.
+      const tracksRemoved = await this.removeConfirmed(
+        input,
+        fetchResult.tracks,
+        tracksFailed,
+        errors,
+      );
+
       phaseManager.complete(stats);
 
       syncResult = {
@@ -1031,7 +1041,7 @@ class SyncCoreImpl {
         playlistsKeptExisting: this.keptPlaylists,
         tracksRetagged: copyResult.statsRetagged,
         tracksMoved: copyResult.statsMoved,
-        tracksRemoved: 0,
+        tracksRemoved,
         lyricsAdded,
         tracksFailed,
         errors,
@@ -2848,15 +2858,7 @@ class SyncCoreImpl {
     }
     const ownedByTrackId = new Map<string, SyncedTrackRecord>();
     for (const rec of owned.values()) ownedByTrackId.set(rec.trackId, rec);
-    // Folder -> sizes of the cover.jpg a sync wrote there (from all records).
-    const coverSizes = new Map<string, Set<number>>();
-    for (const rec of owned.values()) {
-      if (rec.coverWrittenSize == null) continue;
-      const dir = path.posix.dirname(normalizeOwnedPath(rec.destinationPath));
-      const sizes = coverSizes.get(dir) ?? new Set<number>();
-      sizes.add(rec.coverWrittenSize);
-      coverSizes.set(dir, sizes);
-    }
+    const coverSizes = this.coverSizesByFolder(owned.values());
 
     // Step 3: Delete audio files not referenced by any remaining M3U8
     for (const track of tracks) {
@@ -2882,18 +2884,7 @@ class SyncCoreImpl {
           continue;
         }
 
-        // AC-6: Delete the .lrc sidecar only when the sync wrote it (its size is on record).
-        if (rec.lrcWrittenSize != null) {
-          const lrcPath = outputPath.replace(/\.[^.]+$/, '.lrc');
-          if (
-            (await this.deps.fs.exists(lrcPath)) &&
-            (await this.deps.fs.stat(lrcPath)).size === rec.lrcWrittenSize
-          ) {
-            await this.deps.fs.unlink(lrcPath);
-          }
-        }
-
-        await this.deps.fs.unlink(outputPath);
+        await this.deleteRecordedFile(rec);
         dirsToClean.add(outputDir);
         removed++;
         removedTrackIds.push(track.id);
@@ -2904,20 +2895,131 @@ class SyncCoreImpl {
       }
     }
 
-    // AC-3: Remove cover.jpg from directories that are now empty of audio files,
-    // but only where a sync wrote it (companion mode).
-    for (const dir of dirsToClean) {
+    await this.tidyFolders(dirsToClean, coverSizes, destinationPath);
+
+    return { removed, errors, removedTrackIds };
+  }
+
+  /** File names of the selected playlists that a sync would write again. */
+  private async playlistFilesToRewrite(
+    itemIds: string[],
+    itemTypes: Map<string, ItemType>,
+    destinationPath: string,
+  ): Promise<Set<string>> {
+    const files = new Set<string>();
+    for (const id of itemIds.filter((i) => itemTypes.get(i) === 'playlist')) {
+      const info = await this.deps.api.getItem(id);
+      if (!info?.name) continue;
+      const file = `${info.name.replace(/[<>:"/\\|?*]/g, '_')}.m3u8`;
+      if (await this.isOurPlaylist(destinationPath, `${destinationPath}/${file}`, id)) {
+        files.add(file);
+      }
+    }
+    return files;
+  }
+
+  /**
+   * Delete the files of the confirmed removals that are still gone. Returns how
+   * many were deleted.
+   */
+  private async removeConfirmed(
+    input: SyncInput,
+    tracks: TrackInfo[],
+    tracksFailed: string[],
+    errors: SyncError[],
+  ): Promise<number> {
+    const confirmed = new Set(input.confirmedRemovals);
+    if (confirmed.size === 0 || this.cancellation.isCancelled()) return 0;
+    const { destinationPath } = input;
+
+    const found = await this.findRemovedOnServer(input.itemIds, input.itemTypes, destinationPath);
+    // The search asks the server: a cancel during that time deletes nothing.
+    this.cancellation.throwIfCancelled();
+    // Where a new copy failed, the old one may be the only one: keep it.
+    const folderOf = (serverPath: string): string =>
+      path.posix.dirname(toPosixServerPath(serverPath));
+    const failed = new Set(
+      tracks.filter((t) => t.path && tracksFailed.includes(t.id)).map((t) => folderOf(t.path)),
+    );
+    const targets = [...found.gone, ...found.held.flatMap((f) => f.records)].filter(
+      (rec) => confirmed.has(rec.trackId) && !failed.has(folderOf(rec.serverPath ?? '')),
+    );
+    if (targets.length === 0) return 0;
+
+    const records = await this.loadRecords(destinationPath);
+    const coverSizes = this.coverSizesByFolder(records);
+    const lrcOf = (p: string): string => normalizeOwnedPath(p).replace(/\.[^./]+$/, '.lrc');
+    const goingAway = new Set(targets.map((r) => r.trackId));
+    const lrcInUse = new Set(
+      records.filter((r) => !goingAway.has(r.trackId)).map((r) => lrcOf(r.destinationPath)),
+    );
+
+    const removed: string[] = [];
+    const dirs = new Set<string>();
+    for (const rec of targets) {
+      const file = normalizeOwnedPath(rec.destinationPath);
+      try {
+        await this.deleteRecordedFile(rec, !lrcInUse.has(lrcOf(file)));
+        removed.push(rec.trackId);
+        dirs.add(path.posix.dirname(file));
+      } catch (error) {
+        errors.push({
+          trackName: path.posix.basename(file),
+          message: `Could not remove the file: ${error instanceof Error ? error.message : 'unknown error'}`,
+        });
+      }
+    }
+    await this.tidyFolders(dirs, coverSizes, destinationPath);
+
+    try {
+      (this.deps.db?.removeSyncedTracks ?? removeSyncedTracks)(destinationPath, removed);
+    } catch (_e) {
+      this.log.warn('Failed to drop the records of removed tracks');
+    }
+    return removed.length;
+  }
+
+  /** Delete a synced audio file, and its .lrc when the sync wrote it. */
+  private async deleteRecordedFile(rec: SyncedTrackRecord, withLyrics = true): Promise<void> {
+    const file = normalizeOwnedPath(rec.destinationPath);
+    if (withLyrics && rec.lrcWrittenSize != null) {
+      const lrc = file.replace(/\.[^.]+$/, '.lrc');
+      if (
+        (await this.deps.fs.exists(lrc)) &&
+        (await this.deps.fs.stat(lrc)).size === rec.lrcWrittenSize
+      ) {
+        await this.deps.fs.unlink(lrc);
+      }
+    }
+    await this.deps.fs.unlink(file);
+  }
+
+  /** Folder -> sizes of the cover.jpg a sync wrote there. */
+  private coverSizesByFolder(records: Iterable<SyncedTrackRecord>): Map<string, Set<number>> {
+    const coverSizes = new Map<string, Set<number>>();
+    for (const rec of records) {
+      if (rec.coverWrittenSize == null) continue;
+      const dir = path.posix.dirname(normalizeOwnedPath(rec.destinationPath));
+      const sizes = coverSizes.get(dir) ?? new Set<number>();
+      sizes.add(rec.coverWrittenSize);
+      coverSizes.set(dir, sizes);
+    }
+    return coverSizes;
+  }
+
+  /** After deleting files: the covers we wrote and the folders left empty. */
+  private async tidyFolders(
+    dirs: Set<string>,
+    coverSizes: Map<string, Set<number>>,
+    destinationPath: string,
+  ): Promise<void> {
+    for (const dir of dirs) {
       const sizes = coverSizes.get(dir);
       if (sizes) await this.cleanCoverIfDirEmpty(dir, sizes);
     }
-
-    // Clean up empty directories (deepest first)
-    const sortedDirs = [...dirsToClean].sort((a, b) => b.length - a.length);
-    for (const dir of sortedDirs) {
+    for (const dir of [...dirs].sort((a, b) => b.length - a.length)) {
       await this.cleanEmptyDir(dir, destinationPath);
     }
-
-    return { removed, errors, removedTrackIds };
   }
 
   /**
@@ -2928,6 +3030,7 @@ class SyncCoreImpl {
     itemIds: string[],
     itemTypes: Map<string, ItemType>,
     destinationPath: string,
+    { beforeSync = false }: { beforeSync?: boolean } = {},
   ): Promise<RemovedOnServer<SyncedTrackRecord>> {
     const none: RemovedOnServer<SyncedTrackRecord> = { gone: [], held: [] };
     if (itemIds.length === 0) return none;
@@ -2948,7 +3051,11 @@ class SyncCoreImpl {
     let protectedPaths: Set<string>;
     try {
       records = await this.loadRecords(destinationPath);
-      protectedPaths = await this.getM3u8ReferencedPaths(destinationPath);
+      // Before a sync, the lines of the playlists it is about to rewrite are old.
+      const rewritten = beforeSync
+        ? await this.playlistFilesToRewrite(itemIds, itemTypes, destinationPath)
+        : undefined;
+      protectedPaths = await this.getM3u8ReferencedPaths(destinationPath, rewritten);
     } catch (error) {
       this.log.debug(
         `Skipped the search for removed tracks: ${error instanceof Error ? error.message : String(error)}`,
@@ -3011,7 +3118,10 @@ class SyncCoreImpl {
    * Read all .m3u8 files in the destination root and return the set of
    * relative track paths they reference (lines that don't start with #).
    */
-  private async getM3u8ReferencedPaths(destinationPath: string): Promise<Set<string>> {
+  private async getM3u8ReferencedPaths(
+    destinationPath: string,
+    skipFiles = new Set<string>(),
+  ): Promise<Set<string>> {
     const referenced = new Set<string>();
     let entries: string[];
     try {
@@ -3019,7 +3129,8 @@ class SyncCoreImpl {
     } catch {
       return referenced; // destination does not exist: no playlists
     }
-    for (const m3u8File of entries.filter((e) => e.toLowerCase().endsWith('.m3u8'))) {
+    const playlists = entries.filter((e) => e.toLowerCase().endsWith('.m3u8') && !skipFiles.has(e));
+    for (const m3u8File of playlists) {
       try {
         const content = await this.deps.fs.readFile(`${destinationPath}/${m3u8File}`);
         for (const line of content.toString('utf8').split('\n')) {
@@ -4590,8 +4701,7 @@ export function createSyncCore(config: SyncConfig, deps?: Partial<SyncDependenci
     estimateSize: (itemIds, itemTypes, options) => core.estimateSize(itemIds, itemTypes, options),
     removeItems: (itemIds, itemTypes, destinationPath) =>
       core.removeItems(itemIds, itemTypes, destinationPath),
-    findRemovedOnServer: (itemIds, itemTypes, destinationPath) =>
-      core.findRemovedOnServer(itemIds, itemTypes, destinationPath),
+    findRemovedOnServer: (...args) => core.findRemovedOnServer(...args),
     testConnection: () => core.testConnection(),
     analyzeDiff: (...args) => core.analyzeDiff(...args),
   };
@@ -4623,6 +4733,7 @@ export interface SyncCore {
     itemIds: string[],
     itemTypes: Map<string, ItemType>,
     destinationPath: string,
+    options?: { beforeSync?: boolean },
   ): Promise<RemovedOnServer<SyncedTrackRecord>>;
   testConnection(): Promise<{ success: boolean; error?: string }>;
   analyzeDiff(

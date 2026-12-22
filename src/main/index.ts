@@ -163,6 +163,8 @@ function _invalidateTrackCache(serverUrl: string, userId: string, itemIds: strin
   }
 }
 
+import { summarizeRemoved } from '../sync/removal-summary';
+
 // Import database
 import {
   initDatabase,
@@ -989,6 +991,7 @@ ipcMain.handle('sync:start2', async (_event, options) => {
       itemNames = {},
       destinationPath,
       options: syncOptions = {},
+      confirmedRemovals = [],
     } = options;
     // ORAIN-0740 AC1: [sync-start] is now emitted inside SyncCore AFTER the
     // fetch phase, so the line carries the real `tracks=<post-fetch total>`
@@ -1078,6 +1081,9 @@ ipcMain.handle('sync:start2', async (_event, options) => {
         // ORAIN-0740: thread correlation id, app version, and detected
         // filesystem into SyncCore so [sync-start] can be emitted there.
         syncId: v2SyncId,
+        confirmedRemovals: Array.isArray(confirmedRemovals)
+          ? confirmedRemovals.filter((id): id is string => typeof id === 'string')
+          : [],
         appVersion: app.getVersion(),
         destinationFilesystem: filesystemType,
         options: {
@@ -1146,6 +1152,7 @@ ipcMain.handle('sync:start2', async (_event, options) => {
       tracksShortened: result.tracksShortened,
       playlistsKeptExisting: result.playlistsKeptExisting,
       tracksRetagged: result.tracksRetagged,
+      tracksRemoved: result.tracksRemoved,
       lyricsAdded: result.lyricsAdded,
       tracksFailed: result.tracksFailed,
       errors: result.errors,
@@ -1168,6 +1175,51 @@ ipcMain.handle('sync:start2', async (_event, options) => {
     endWrite?.();
   }
 });
+
+// The preview asks which synced tracks the server no longer has. Deletes nothing.
+ipcMain.handle(
+  'sync:findRemoved',
+  async (
+    _event,
+    options: {
+      serverUrl: string;
+      apiKey: string;
+      userId: string;
+      itemIds: string[];
+      itemTypes: Record<string, 'artist' | 'album' | 'playlist' | 'albumArtist' | 'genre'>;
+      destinationPath: string;
+    },
+  ) => {
+    const { serverUrl, apiKey, userId, itemIds, itemTypes, destinationPath } = options;
+    if (!serverUrl || !apiKey || !userId || !isValidPath(destinationPath)) {
+      return { success: false, gone: [], held: [] };
+    }
+    try {
+      const syncCore = createSyncCore(
+        { serverUrl: serverUrl.replace(/\/$/, ''), apiKey, userId },
+        {
+          logger: {
+            info: (msg) => log.info('[sync]', msg),
+            warn: (msg) => log.warn('[sync]', msg),
+            error: (msg) => log.error('[sync]', msg),
+            debug: (msg) => log.debug('[sync]', msg),
+            trackFailed: (msg) => log.warn(msg),
+          },
+        },
+      );
+      const found = await syncCore.findRemovedOnServer(
+        itemIds,
+        new Map(Object.entries(itemTypes)),
+        destinationPath,
+        { beforeSync: true },
+      );
+      return { success: true, ...summarizeRemoved(found) };
+    } catch (error) {
+      logSyncError(log, 'sync:findRemoved error', error);
+      return { success: false, gone: [], held: [] };
+    }
+  },
+);
 
 // AC-4: analyzeDiff uses same cache instance — pre-load tracks before calling analyzeDiff
 ipcMain.handle(
