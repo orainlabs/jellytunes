@@ -2,9 +2,10 @@
  * Which device is at a destination path (#22). The marker on the device says
  * who it is; the database keeps its state under that identity.
  */
-import { stat } from 'fs/promises';
+import { access, constants, stat } from 'fs/promises';
 import log from 'electron-log';
 import { createDeviceMarker, readDeviceMarker } from './device-marker';
+import type { KnownDevice } from './database';
 
 /** How much of the saved state is checked before a device takes it over. */
 const SAMPLE_SIZE = 50;
@@ -17,6 +18,24 @@ export interface IdentityStore {
     dir: string,
   ) => { destinationPath: string; writtenSize: number | null }[] | null;
   claimDevice: (dir: string, uid: string) => void;
+  listKnownDevices: () => KnownDevice[];
+  setDeviceLabel: (id: number, label: string) => void;
+}
+
+/** A path something is plugged into or a saved folder, and what to call it. */
+export interface MountedPath {
+  path: string;
+  label: string;
+}
+
+export interface ListedDevice {
+  id: number;
+  name: string;
+  customName: string | null;
+  /** Where it is now, or where it was last. */
+  path: string;
+  connected: boolean;
+  lastSyncAt: string | null;
 }
 
 export interface IdentityIo {
@@ -24,6 +43,8 @@ export interface IdentityIo {
   createMarker: typeof createDeviceMarker;
   /** null: there is no file there. */
   fileSize: (file: string) => Promise<number | null>;
+  /** Rejects when `dir` cannot be written to. */
+  access: (dir: string) => Promise<void>;
 }
 
 const nodeIo: IdentityIo = {
@@ -34,6 +55,7 @@ const nodeIo: IdentityIo = {
       (s) => s.size,
       () => null,
     ),
+  access: (dir) => access(dir, constants.W_OK),
 };
 
 export function createDeviceIdentity(store: IdentityStore, overrides: Partial<IdentityIo> = {}) {
@@ -97,6 +119,41 @@ export function createDeviceIdentity(store: IdentityStore, overrides: Partial<Id
     /** Whether the device at `dir` is not the one whose state was shown. */
     async changed(dir: string): Promise<boolean> {
       return !writing.has(dir) && shown.has(dir) && (await read(dir)) !== shown.get(dir);
+    },
+
+    /** The devices with an identity, and which of the `mounted` paths holds each. */
+    async list(mounted: MountedPath[]): Promise<ListedDevice[]> {
+      const present = new Map<string, MountedPath>();
+      await Promise.all(
+        mounted.map(async (entry) => {
+          const marker = await io.readMarker(entry.path);
+          if (marker.status === 'ok') present.set(marker.id, entry);
+        }),
+      );
+      return store.listKnownDevices().map((device) => {
+        const here = present.get(device.uid);
+        // Kept for when it is unplugged
+        if (here && here.label !== device.label) store.setDeviceLabel(device.id, here.label);
+        return {
+          id: device.id,
+          name: device.customName ?? here?.label ?? device.label,
+          customName: device.customName,
+          path: here?.path ?? device.path,
+          connected: here !== undefined,
+          lastSyncAt: device.lastSyncAt,
+        };
+      });
+    },
+
+    /**
+     * Whether `dir` looks writable, without writing to it. A folder that does not
+     * exist yet counts as writable: the sync creates it.
+     */
+    async writable(dir: string): Promise<boolean> {
+      return io.access(dir).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => error.code === 'ENOENT',
+      );
     },
 
     /** Point the database at whatever is at `dir`. Writes nothing to the device. */

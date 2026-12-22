@@ -250,6 +250,13 @@ const api = {
     }>
   > => ipcRenderer.invoke('sync:getHistory'),
 
+  listKnownDevices: (mounted: { path: string; label: string }[]) =>
+    ipcRenderer.invoke('device:list', mounted),
+  renameDevice: (id: number, name: string): Promise<boolean> =>
+    ipcRenderer.invoke('device:rename', id, name),
+  forgetDevice: (id: number): Promise<boolean> => ipcRenderer.invoke('device:forget', id),
+  isDeviceWritable: (destinationPath: string): Promise<boolean> =>
+    ipcRenderer.invoke('device:isWritable', destinationPath),
   hasDeviceChanged: (destinationPath: string): Promise<boolean> =>
     ipcRenderer.invoke('device:hasChanged', destinationPath),
   getSyncedItems: (

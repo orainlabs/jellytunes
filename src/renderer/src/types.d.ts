@@ -199,6 +199,12 @@ interface Api {
       status: string;
     }>
   >;
+  listKnownDevices: (
+    mounted: { path: string; label: string }[],
+  ) => Promise<import('./appTypes').KnownDevice[]>;
+  renameDevice: (id: number, name: string) => Promise<boolean>;
+  forgetDevice: (id: number) => Promise<boolean>;
+  isDeviceWritable: (destinationPath: string) => Promise<boolean>;
   hasDeviceChanged: (destinationPath: string) => Promise<boolean>;
   getSyncedItems: (mountPoint: string) => Promise<
     Array<{

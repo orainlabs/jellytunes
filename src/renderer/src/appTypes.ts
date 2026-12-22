@@ -203,3 +203,14 @@ export interface SavedDestination {
   name: string;
   path: string;
 }
+
+/** A device JellyTunes keeps state for, connected or not. */
+export interface KnownDevice {
+  id: number;
+  name: string;
+  customName: string | null;
+  /** Where it is now, or where it was last. */
+  path: string;
+  connected: boolean;
+  lastSyncAt: string | null;
+}
