@@ -244,12 +244,14 @@ function AppConnected({
   };
 
   const latestDestinationClick = useRef(0);
+  const [timesOpened, setTimesOpened] = useState(0);
   const handleDestinationClick = async (path: string) => {
     if (!connection.jellyfinConfig || !connection.userId) return;
 
     // Read before anything changes on screen. Each destination has its own
     // settings; nothing carries over from the one that was open.
     const click = ++latestDestinationClick.current;
+    setTimesOpened(click);
     const settings = (await window.api.getDeviceSettings(path)) ?? DEFAULT_DEVICE_SETTINGS;
     if (click !== latestDestinationClick.current) return;
 
@@ -522,7 +524,7 @@ function AppConnected({
     sync.isSyncing,
   );
   const [showKnownDevices, setShowKnownDevices] = useState(false);
-  const isNotWritable = useIsNotWritable(deviceSelections.activeDevicePath);
+  const isNotWritable = useIsNotWritable(deviceSelections.activeDevicePath, timesOpened);
   const forgetKnownDevice = async (id: number) => {
     const device = knownDevices.devices.find((d) => d.id === id);
     await knownDevices.forget(id);

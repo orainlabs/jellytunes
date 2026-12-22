@@ -137,5 +137,12 @@ describe('App: known devices', () => {
 
     expect(await screen.findByText(/cannot write to this device/)).toBeInTheDocument();
     expect(isDeviceWritable).toHaveBeenCalledWith('/mnt/usb');
+
+    // The switch on the card was moved and the device is opened again
+    isDeviceWritable.mockResolvedValue(true);
+    await click(item());
+    await waitFor(() =>
+      expect(screen.queryByText(/cannot write to this device/)).not.toBeInTheDocument(),
+    );
   });
 });
