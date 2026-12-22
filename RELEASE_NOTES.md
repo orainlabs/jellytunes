@@ -1,35 +1,34 @@
-## JellyTunes 0.7.3: your own files on the device stay untouched
+## JellyTunes 0.8.0: each device keeps its own history
 
-This release is about not losing files. If you keep your own music, playlists or other files on the same drive you sync to, update.
+JellyTunes now tells devices apart, even when they share a drive letter or mount path. It can also remove tracks you deleted or renamed on the server.
 
 ### Read this before you update
 
-**JellyTunes now changes only the files it wrote.** A file it has no record of is left as it is, even if it sits where a track should go. So is a file it wrote whose size has changed since. The sync summary says how many were left. If you want JellyTunes to write them, delete or move them and sync again.
+**Connect each device where it was before.** For the first sync after the update, use the same drive letter or mount path as last time. That is how JellyTunes finds the history it already has.
 
-**A new drive letter or mount path counts as unknown.** The same applies if the app's database is lost. Files from earlier syncs are then kept, not updated and not removed.
+**A small file appears on your device.** The first sync writes `.jellytunes-device.json` to the sync folder. Keep it: without it the device is seen as new. A cloned card carries the same file and counts as the same device.
+
+**The app's database is rebuilt once.** A copy is left next to it. An older JellyTunes can open the rebuilt database, but it goes by drive letter again.
+
+**If your Jellyfin server runs on Windows, your music moves.** Earlier versions wrote every track to the root of the device, so tracks with the same file name overwrote each other. The next sync moves your music into Artist/Album folders. Tracks that shared a file name are downloaded again. Only files that a sync wrote are touched.
+
+### What's new
+
+- **Known devices** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). A list in the sidebar shows every device JellyTunes has synced to, connected or not. Name a device, or forget it. Forgetting changes no file on the device, and the music there is then treated as yours.
+- **Remove tracks that are gone from the server** ([#57](https://github.com/orainlabs/jellytunes/issues/57)). The sync preview lists deleted and renamed tracks, and Confirm removes them. Only files that a sync wrote and nobody changed. If a whole folder is gone from the server, nothing in it is removed unless you tick it.
+- **Legacy ID3 tags** for older players that cannot read ID3v2.4, set per device ([#29](https://github.com/orainlabs/jellytunes/pull/29), thanks @russelljennings).
+- A device that cannot be written to says so when you open it. On Windows a write-protected card may not be detected.
 
 ### What's fixed
 
-**Your files are safe**. 0.7.2 could overwrite or delete files you had put on the device yourself: a file at the same path, the same song in another format, a playlist with the same name, or the other files in a folder that had no music left. It no longer does.
-
-**A failed sync no longer leaves cut files.** Each file is written under a temporary name, checked, then renamed. A full disk, a cancel or a crashed conversion leaves the old file in place. An unplugged drive can still lose data that the system had not written out yet.
-
-**Lyrics on FLAC converted to MP3** ([#49](https://github.com/orainlabs/jellytunes/issues/49)). With lyrics set to "Embed", they were missing. They are embedded now.
-
-**Cover art "None" stays set.** After a restart, every file looked changed and the next sync rewrote its tags. The setting is now kept. If you use "None", the first sync after this update may rewrite the tags one more time.
-
-**macOS blank window after the keychain prompt.** If the prompt stayed open for about 15 seconds or more, the window stayed blank until you restarted. JellyTunes now asks after the window has loaded. The app is not signed, so macOS still asks again after each update.
-
-**Windows long paths** ([#27](https://github.com/orainlabs/jellytunes/issues/27)). Tracks whose path reached 260 characters failed to convert. Their file names are now shortened to fit, and the sync tells you how many. A shortened name keeps the track number.
-
-**A sync with a few failed tracks is not a failed sync** ([#27](https://github.com/orainlabs/jellytunes/issues/27)). It now says "Sync completed with errors", shows what was copied and what failed, and each error says what to do.
-
-**And smaller ones:**
-
-- Playlists point at the file that was actually written, including converted and shortened names.
-- A failed update check says so instead of "Up to date".
-- Report a Bug includes your Jellyfin version and library totals. Counts and a version, no names or paths.
-- Electron 44.13.3, with the security fixes released since 44.3.
+- **Two drives at the same place no longer share their history** ([#22](https://github.com/orainlabs/jellytunes/issues/22)).
+- **Folders are kept when the Jellyfin server runs on Windows** ([#54](https://github.com/orainlabs/jellytunes/issues/54)).
+- **Each device keeps its own sync settings** ([#70](https://github.com/orainlabs/jellytunes/issues/70)).
+- **Changing the bitrate re-encodes the MP3s on the device** ([#71](https://github.com/orainlabs/jellytunes/issues/71)). Turning MP3 conversion off replaces them with the original files. Both mean downloading those tracks again.
+- **The sync preview is more accurate.** It follows changes of bitrate, conversion and cover art, and counts missing and moved files on a device synced before.
+- One album deleted on the server no longer makes the other selected albums fail to load.
+- Quitting right after opening no longer leaves JellyTunes running in the background.
+- A detected drive that you also added as a folder is listed once.
 
 ---
 
