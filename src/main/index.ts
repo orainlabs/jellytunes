@@ -183,8 +183,12 @@ import {
   isKnownDevice,
   getUnclaimedRecords,
   claimDevice,
+  listKnownDevices,
+  setDeviceLabel,
+  renameDevice,
+  forgetDevice,
 } from './database';
-import { createDeviceIdentity } from './device-identity';
+import { createDeviceIdentity, type MountedPath } from './device-identity';
 
 // Import preferences
 import { getPreferences, setPreferences } from './preferences';
@@ -935,7 +939,39 @@ const deviceIdentity = createDeviceIdentity({
   isKnownDevice,
   getUnclaimedRecords,
   claimDevice,
+  listKnownDevices,
+  setDeviceLabel,
 });
+
+ipcMain.handle('device:list', async (_event, mounted: MountedPath[]) => {
+  try {
+    return await deviceIdentity.list(mounted);
+  } catch (error) {
+    logSyncError(log, 'device:list error', error);
+    return [];
+  }
+});
+ipcMain.handle('device:rename', (_event, id: number, name: string) => {
+  try {
+    renameDevice(id, name);
+    return true;
+  } catch (error) {
+    logSyncError(log, 'device:rename error', error);
+    return false;
+  }
+});
+ipcMain.handle('device:forget', (_event, id: number) => {
+  try {
+    forgetDevice(id);
+    return true;
+  } catch (error) {
+    logSyncError(log, 'device:forget error', error);
+    return false;
+  }
+});
+ipcMain.handle('device:isWritable', (_event, destinationPath: string) =>
+  deviceIdentity.writable(destinationPath),
+);
 
 ipcMain.handle('device:hasChanged', async (_event, destinationPath: string) => {
   try {

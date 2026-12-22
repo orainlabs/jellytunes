@@ -451,3 +451,57 @@ describe('the list of known devices', () => {
     expect(query('PRAGMA foreign_key_check')).toEqual([]);
   });
 });
+
+describe('known devices and what is plugged in', () => {
+  const setup = async () => {
+    const drive = path.join(userData.path, 'drive');
+    mkdirSync(drive);
+    const db = await open();
+    const { createDeviceIdentity } = await import('./device-identity');
+    const id = createDeviceIdentity(db);
+    await id.identify(drive, { shown: true });
+    (await id.beginWrite(drive))();
+    db.saveDeviceSettings(drive, { bitrate: '320k' });
+    return { db, id, drive };
+  };
+
+  it('tells which ones are connected, where, and under which volume label', async () => {
+    const { id, drive } = await setup();
+
+    expect(await id.list([{ path: drive, label: 'PLAYER' }])).toEqual([
+      expect.objectContaining({ name: 'PLAYER', connected: true, path: drive }),
+    ]);
+
+    rmSync(drive, { recursive: true });
+    expect(await id.list([])).toEqual([
+      expect.objectContaining({ name: 'PLAYER', connected: false, path: drive }),
+    ]);
+  });
+
+  it('shows the given name before the volume label', async () => {
+    const { db, id, drive } = await setup();
+    db.renameDevice(db.listKnownDevices()[0].id, 'Kitchen');
+
+    const [device] = await id.list([{ path: drive, label: 'PLAYER' }]);
+
+    expect(device).toMatchObject({ name: 'Kitchen', customName: 'Kitchen' });
+  });
+
+  it('says whether a device can be written to, without writing to it', async () => {
+    const { id, drive } = await setup();
+    const before = readdirSync(drive);
+
+    expect(await id.writable(drive)).toBe(true);
+    expect(await id.writable(path.join(drive, 'not-created-yet'))).toBe(true);
+    expect(readdirSync(drive)).toEqual(before);
+  });
+
+  it('says so when it cannot', async () => {
+    const { createDeviceIdentity } = await import('./device-identity');
+    const id = createDeviceIdentity(await open(), {
+      access: () => Promise.reject(Object.assign(new Error('read-only'), { code: 'EROFS' })),
+    });
+
+    expect(await id.writable('/media/PLAYER')).toBe(false);
+  });
+});
