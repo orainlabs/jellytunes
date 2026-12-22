@@ -143,6 +143,8 @@ export function useDeviceSelections() {
   const lastActivationKeyRef = useRef<string | null>(null);
   // Track in-flight activation to avoid duplicate getSyncedItems calls
   const activatingRef = useRef<Set<string>>(new Set());
+  /** The latest activation of each path; an older one still running writes nothing. */
+  const activationRunRef = useRef<Map<string, number>>(new Map());
   // Store last activation options so revalidateDevice can reuse them
   const lastOptionsRef = useRef<Parameters<typeof activateDevice>[1] | null>(null);
   // Track previous convertToMp3 value to detect true→false transitions (launch background fetch)
@@ -260,6 +262,10 @@ export function useDeviceSelections() {
       }
       // Mark as activating to prevent concurrent duplicate calls for the same path
       activatingRef.current.add(path);
+      // A later activation or a removal supersedes this one: it may be another drive
+      const run = (activationRunRef.current.get(path) ?? 0) + 1;
+      activationRunRef.current.set(path, run);
+      const superseded = () => activationRunRef.current.get(path) !== run;
       lastActivationKeyRef.current = key;
 
       setActiveDevicePath(path);
@@ -286,6 +292,7 @@ export function useDeviceSelections() {
       // Load device synced tracks from DB — must complete before uncached check to avoid
       // re-fetching already-synced items on fresh app start (race condition ORAIN-0483)
       await registry.loadDeviceSyncedTracks(path);
+      if (superseded()) return;
 
       // Populate tick estimates from library data (already loaded, no HTTP calls needed).
       // Item ticks are stored in appTypes and used by calculateSize for instant estimation.
@@ -313,6 +320,7 @@ export function useDeviceSelections() {
 
       // Get already-synced items from local DB (no Jellyfin calls)
       const items = await window.api.getSyncedItems(path);
+      if (superseded()) return;
       const syncedIds = new Set(items.map((i: { id: string }) => i.id));
 
       // Compare what the device holds, whatever is selected: on the first visit
@@ -341,6 +349,7 @@ export function useDeviceSelections() {
             .then((result: DiffResult) => (result.success ? readDiff(result) : null))
             .catch(() => null)
         : Promise.resolve(null));
+      if (superseded()) return;
 
       const syncedSet = new Set(items.map((i: { id: string }) => i.id));
       const resolvedOutOfSync = diff?.outOfSync ?? new Set<string>();
@@ -491,6 +500,8 @@ export function useDeviceSelections() {
   const removeDevice = useCallback(
     (path: string) => {
       registry.invalidateDevice(path);
+      activationRunRef.current.set(path, (activationRunRef.current.get(path) ?? 0) + 1);
+      activatingRef.current.delete(path);
       // The next device on this path may be another one: read it again
       lastActivationKeyRef.current = null;
       setDeviceStates((prev) => {

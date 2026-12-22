@@ -172,6 +172,70 @@ describe('useDeviceSelections', () => {
       expect(result.current.selectedTracks.has('artist-1')).toBe(false);
       expect(mockRegistry.invalidateDevice).toHaveBeenCalledWith('/Volumes/USB');
     });
+
+    it('drops a slow activation of the previous device that ends after the swap', async () => {
+      const hasDeviceChanged = vi.fn().mockResolvedValue(false);
+      Object.defineProperty(window, 'api', {
+        value: { ...mockApi, hasDeviceChanged },
+        writable: true,
+      });
+      mockApi.getSyncedItems.mockResolvedValueOnce([
+        { id: 'artist-1', name: 'The Beatles', type: 'artist' as const },
+      ]);
+      let finishFirstComparison: (value: unknown) => void = () => {};
+      mockApi.analyzeDiff.mockReturnValueOnce(
+        new Promise((resolve) => (finishFirstComparison = resolve)),
+      );
+
+      const { result } = renderHook(() => useDeviceSelections());
+      let first: Promise<void> = Promise.resolve();
+      await act(async () => {
+        first = result.current.activateDevice('/Volumes/USB', defaultOptions);
+      });
+
+      hasDeviceChanged.mockResolvedValue(true);
+      mockApi.getSyncedItems.mockResolvedValue([]);
+      await act(async () => {
+        await result.current.activateDevice('/Volumes/USB', defaultOptions);
+      });
+      await act(async () => {
+        finishFirstComparison({ success: true, items: [] });
+        await first;
+      });
+
+      expect(result.current.selectedTracks.has('artist-1')).toBe(false);
+      expect(result.current.syncedItemsInfo).toEqual([]);
+    });
+
+    it('does not bring a removed device back when its activation ends', async () => {
+      mockApi.getSyncedItems.mockResolvedValueOnce([
+        { id: 'artist-1', name: 'The Beatles', type: 'artist' as const },
+      ]);
+      let finishComparison: (value: unknown) => void = () => {};
+      mockApi.analyzeDiff.mockReturnValueOnce(
+        new Promise((resolve) => (finishComparison = resolve)),
+      );
+
+      const { result } = renderHook(() => useDeviceSelections());
+      // Sizes from ticks only, so that the other device asks for no tracks
+      const options = { ...defaultOptions, convertToMp3: true };
+      let activation: Promise<void> = Promise.resolve();
+      await act(async () => {
+        activation = result.current.activateDevice('/Volumes/USB', options);
+      });
+      act(() => {
+        result.current.removeDevice('/Volumes/USB');
+      });
+      await act(async () => {
+        finishComparison({ success: true, items: [] });
+        await activation;
+        await result.current.activateDevice('/Volumes/OTHER', options);
+      });
+
+      expect(result.current.activeDevicePath).toBe('/Volumes/OTHER');
+      expect(result.current.syncedItemsInfo).toEqual([]);
+      expect(mockRegistry.fetchTracksForItems).not.toHaveBeenCalled();
+    });
   });
 
   describe('toggleItem', () => {
