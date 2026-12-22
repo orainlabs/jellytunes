@@ -395,3 +395,59 @@ describe('identifying the device at a path', () => {
     expect(readFileSync(marker(), 'utf-8')).toBe('broken');
   });
 });
+
+describe('the list of known devices', () => {
+  const first = '11111111-1111-4111-8111-111111111111';
+  /** A device with an identity, one synced track and a finished sync. */
+  const known = async (mount = '/media/PLAYER') => {
+    const db = await open();
+    db.bindDevice(mount, first);
+    addTrack(db, mount, 't1', `${mount}/a.mp3`);
+    db.recordSyncCompleted(mount, 1, 10, 'success', [{ id: 'item', name: 'A', type: 'album' }]);
+    return db;
+  };
+
+  it('lists devices with an identity, not state kept by path only', async () => {
+    const db = await known();
+    db.saveDeviceSettings('/home/music', { bitrate: '320k' });
+
+    expect(db.listKnownDevices()).toEqual([
+      expect.objectContaining({
+        uid: first,
+        customName: null,
+        path: '/media/PLAYER',
+        lastSyncAt: expect.any(String),
+      }),
+    ]);
+  });
+
+  it('keeps the name given to a device, and the volume label apart from it', async () => {
+    const db = await known();
+    const [{ id }] = db.listKnownDevices();
+
+    db.renameDevice(id, '  Kitchen player ');
+    db.setDeviceLabel(id, 'PLAYER');
+    expect(db.listKnownDevices()[0]).toMatchObject({
+      customName: 'Kitchen player',
+      label: 'PLAYER',
+    });
+
+    db.renameDevice(id, '   ');
+    expect(db.listKnownDevices()[0].customName).toBeNull();
+  });
+
+  it('forgets everything recorded about a device and nothing about another', async () => {
+    const db = await known();
+    db.bindDevice('/media/OTHER', null);
+    addTrack(db, '/media/OTHER', 't2', '/media/OTHER/b.mp3');
+    const [{ id }] = db.listKnownDevices();
+
+    db.forgetDevice(id);
+
+    expect(db.listKnownDevices()).toEqual([]);
+    expect(db.getSyncedTracksForDevice('/media/PLAYER')).toEqual([]);
+    expect(db.getSyncedTracksForDevice('/media/OTHER')).toHaveLength(1);
+    expect(query('SELECT id FROM sync_history')).toEqual([]);
+    expect(query('PRAGMA foreign_key_check')).toEqual([]);
+  });
+});

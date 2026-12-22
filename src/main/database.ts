@@ -188,6 +188,7 @@ export function initDatabase(): void {
   }
 
   addDeviceIdentity(db, dbPath);
+  addCustomName(db);
 
   log.info('Database ready');
 }
@@ -240,6 +241,13 @@ function addDeviceIdentity(database: Database.Database, dbPath: string): void {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** The name the user gave a device. `name` holds the volume label or the path. */
+function addCustomName(database: Database.Database): void {
+  if (!columnExists(database, 'devices', 'custom_name')) {
+    database.exec('ALTER TABLE devices ADD COLUMN custom_name TEXT');
+  }
+}
 
 /**
  * Checks whether a column exists in a given SQLite table using PRAGMA table_info.
@@ -346,6 +354,49 @@ export function claimDevice(mountPoint: string, uid: string): void {
   requireDb()
     .prepare('UPDATE devices SET uid = ? WHERE mount_point = ? AND uid IS NULL')
     .run(uid, mountPoint);
+}
+
+export interface KnownDevice {
+  id: number;
+  uid: string;
+  customName: string | null;
+  /** Volume label or folder name when it was last connected. */
+  label: string;
+  path: string;
+  lastSyncAt: string | null;
+}
+
+/** Devices that carry an identity. State kept by path alone is not listed. */
+export function listKnownDevices(): KnownDevice[] {
+  return requireDb()
+    .prepare(
+      `SELECT id, uid, custom_name AS customName, name AS label, mount_point AS path,
+              last_sync_at AS lastSyncAt
+       FROM devices WHERE uid IS NOT NULL ORDER BY last_sync_at DESC, id`,
+    )
+    .all() as KnownDevice[];
+}
+
+/** An empty name goes back to the default. */
+export function renameDevice(id: number, name: string): void {
+  requireDb()
+    .prepare('UPDATE devices SET custom_name = ? WHERE id = ?')
+    .run(name.trim() || null, id);
+}
+
+export function setDeviceLabel(id: number, label: string): void {
+  requireDb().prepare('UPDATE devices SET name = ? WHERE id = ?').run(label, id);
+}
+
+/** Drop what is recorded about a device. Nothing on the device itself changes. */
+export function forgetDevice(id: number): void {
+  const database = requireDb();
+  database.transaction(() => {
+    for (const table of ['synced_tracks', 'synced_files', 'sync_history']) {
+      database.prepare(`DELETE FROM ${table} WHERE device_id = ?`).run(id);
+    }
+    database.prepare('DELETE FROM devices WHERE id = ?').run(id);
+  })();
 }
 
 function insertDevice(mountPoint: string, name?: string): number {
