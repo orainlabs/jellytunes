@@ -35,19 +35,21 @@ export function useKnownDevices(mounted: MountedPath[], isSyncing: boolean) {
 
   const rename = useCallback(
     async (id: number, name: string) => {
-      await window.api.renameDevice(id, name);
+      const saved = await window.api.renameDevice(id, name);
       await refresh();
+      return saved;
     },
     [refresh],
   );
 
   const forget = useCallback(
     async (id: number) => {
-      await window.api.forgetDevice(id);
+      const forgotten = await window.api.forgetDevice(id);
       await refresh();
+      return forgotten;
     },
     [refresh],
   );
 
-  return { devices, customNames, rename, forget };
+  return { devices, customNames, refresh, rename, forget };
 }

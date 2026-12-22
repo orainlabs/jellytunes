@@ -7,6 +7,8 @@ interface KnownDevicesModalProps {
   onRename: (id: number, name: string) => void;
   onForget: (id: number) => void;
   onClose: () => void;
+  /** Why the last change was not made */
+  error?: string | null;
 }
 
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
@@ -28,6 +30,7 @@ export function KnownDevicesModal({
   onRename,
   onForget,
   onClose,
+  error,
 }: KnownDevicesModalProps): JSX.Element {
   const [editing, setEditing] = useState<{ id: number; name: string } | null>(null);
   const [forgetting, setForgetting] = useState<number | null>(null);
@@ -63,6 +66,12 @@ export function KnownDevicesModal({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {error && (
+          <p role="alert" className="text-body-md text-error mb-3">
+            {error}
+          </p>
+        )}
 
         {devices.length === 0 && (
           <p className="text-body-md text-on_surface_variant">

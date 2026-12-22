@@ -57,9 +57,11 @@ let known: Array<Record<string, unknown>> = [];
 const listKnownDevices = vi.fn(async () => known);
 const renameDevice = vi.fn(async (_id: number, name: string) => {
   known = [{ ...known[0], name, customName: name }];
+  return true;
 });
 const forgetDevice = vi.fn(async () => {
   known = [];
+  return true;
 });
 const isDeviceWritable = vi.fn();
 
@@ -144,5 +146,83 @@ describe('App: known devices', () => {
     await waitFor(() =>
       expect(screen.queryByText(/cannot write to this device/)).not.toBeInTheDocument(),
     );
+  });
+
+  const forgetCar = async () => {
+    await click(screen.getByRole('button', { name: 'Known devices' }));
+    await click(screen.getByRole('button', { name: 'Forget Car' }));
+    await click(screen.getByRole('button', { name: 'Forget device' }));
+    await click(screen.getByRole('button', { name: 'Close' }));
+  };
+  /** Renders the app with a drive that can be taken out and put back. */
+  const renderWithRemovableDrive = async () => {
+    let changed: () => void = () => {};
+    mockApi.onUsbDetach.mockImplementation((listener: () => void) => {
+      changed = listener;
+      return () => {};
+    });
+    const drives = await mockApi.listUsbDevices();
+    render(<App />);
+    await openDevice();
+    await screen.findByTestId('sync-panel');
+    return {
+      plug: async (connected: boolean) => {
+        mockApi.listUsbDevices.mockResolvedValue(connected ? drives : []);
+        known = known.map((d) => ({ ...d, connected }));
+        await act(async () => changed());
+      },
+    };
+  };
+
+  it('keeps nothing of a device forgotten while unplugged', async () => {
+    const drive = await renderWithRemovableDrive();
+    await drive.plug(false);
+    await forgetCar();
+    await waitFor(() => expect(screen.queryByTestId('sync-panel')).not.toBeInTheDocument());
+
+    mockApi.getSyncedItems.mockClear().mockResolvedValue([]);
+    await drive.plug(true);
+    await waitFor(() => expect(item().textContent).toContain('stick'));
+    await click(item());
+
+    await screen.findByTestId('sync-panel');
+    expect(mockApi.getSyncedItems).toHaveBeenCalled();
+    expect(screen.queryByText(/On device/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the panel of another drive now on the path of a forgotten one', async () => {
+    const drive = await renderWithRemovableDrive();
+    await drive.plug(false);
+    // Another drive takes the path: the known one stays absent
+    await drive.plug(true);
+    known = known.map((d) => ({ ...d, connected: false }));
+    mockApi.getSyncedItems.mockClear().mockResolvedValue([]);
+    await forgetCar();
+
+    expect(screen.getByTestId('sync-panel')).toBeInTheDocument();
+    await waitFor(() => expect(mockApi.getSyncedItems).toHaveBeenCalledWith('/mnt/usb'));
+  });
+
+  it('reads the list again when it is opened', async () => {
+    render(<App />);
+    await openDevice();
+    listKnownDevices.mockClear();
+
+    await click(screen.getByRole('button', { name: 'Known devices' }));
+
+    expect(listKnownDevices).toHaveBeenCalled();
+  });
+
+  it('says so when a name cannot be saved', async () => {
+    renameDevice.mockResolvedValueOnce(false as never);
+    render(<App />);
+    await openDevice();
+
+    await click(screen.getByRole('button', { name: 'Known devices' }));
+    await click(screen.getByRole('button', { name: 'Rename Car' }));
+    fireEvent.change(screen.getByLabelText('Device name'), { target: { value: 'Van' } });
+    await click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText(/could not save/i)).toBeInTheDocument();
   });
 });

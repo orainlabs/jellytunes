@@ -305,5 +305,10 @@ describe('Sidebar', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Known devices' }));
       expect(onShowKnownDevices).toHaveBeenCalled();
     });
+
+    it('cannot open the list while a sync is writing to a device', () => {
+      render(<Sidebar {...defaultProps} isSyncing />);
+      expect(screen.getByRole('button', { name: 'Known devices' })).toBeDisabled();
+    });
   });
 });

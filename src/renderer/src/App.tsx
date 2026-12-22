@@ -524,14 +524,38 @@ function AppConnected({
     sync.isSyncing,
   );
   const [showKnownDevices, setShowKnownDevices] = useState(false);
+  const [knownDevicesError, setKnownDevicesError] = useState<string | null>(null);
+  const openKnownDevices = () => {
+    setKnownDevicesError(null);
+    // A share mounted since the app started changes no list of drives
+    void knownDevices.refresh();
+    setShowKnownDevices(true);
+  };
+  const renameKnownDevice = async (id: number, name: string) => {
+    setKnownDevicesError(null);
+    if (!(await knownDevices.rename(id, name))) {
+      setKnownDevicesError('Could not save the name.');
+    }
+  };
   const isNotWritable = useIsNotWritable(deviceSelections.activeDevicePath, timesOpened);
   const forgetKnownDevice = async (id: number) => {
     const device = knownDevices.devices.find((d) => d.id === id);
-    await knownDevices.forget(id);
-    if (!device?.connected) return;
-    // What is shown for that drive was read from the record just deleted
+    setKnownDevicesError(null);
+    if (!(await knownDevices.forget(id))) {
+      setKnownDevicesError('Could not forget this device.');
+      return;
+    }
+    if (!device) return;
+    // What is shown for that path may have been read from the record just deleted
+    const wasOpen = deviceSelections.activeDevicePath === device.path;
     deviceSelections.removeDevice(device.path);
-    if (deviceSelections.activeDevicePath === device.path) {
+    if (!wasOpen) return;
+    // Another drive or folder can sit on the path of an absent device: show it afresh
+    const isTaken =
+      !device.connected && (isUsbDevice(device.path) || isSavedDestination(device.path));
+    if (isTaken) {
+      await handleDestinationClick(device.path);
+    } else {
       setActiveSection('library');
       sync.setSyncFolder(null);
     }
@@ -567,7 +591,7 @@ function AppConnected({
           usbDevices={usbDevices}
           savedDestinations={savedDestinations}
           customNames={knownDevices.customNames}
-          onShowKnownDevices={() => setShowKnownDevices(true)}
+          onShowKnownDevices={openKnownDevices}
           onDestinationClick={handleDestinationClick}
           onAddFolder={handleAddFolder}
           onRefreshDevices={refreshDevices}
@@ -746,7 +770,8 @@ function AppConnected({
       {showKnownDevices && (
         <KnownDevicesModal
           devices={knownDevices.devices}
-          onRename={(id, name) => void knownDevices.rename(id, name)}
+          error={knownDevicesError}
+          onRename={(id, name) => void renameKnownDevice(id, name)}
           onForget={(id) => void forgetKnownDevice(id)}
           onClose={() => setShowKnownDevices(false)}
         />

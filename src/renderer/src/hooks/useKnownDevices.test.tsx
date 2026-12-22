@@ -18,8 +18,8 @@ const device = (over: Partial<KnownDevice> = {}): KnownDevice => ({
 
 const api = {
   listKnownDevices: vi.fn(),
-  renameDevice: vi.fn().mockResolvedValue(undefined),
-  forgetDevice: vi.fn().mockResolvedValue(undefined),
+  renameDevice: vi.fn().mockResolvedValue(true),
+  forgetDevice: vi.fn().mockResolvedValue(true),
 };
 
 beforeEach(() => {

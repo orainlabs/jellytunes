@@ -232,6 +232,8 @@ export function Sidebar({
         <button
           data-testid="known-devices-button"
           onClick={onShowKnownDevices}
+          // The mouse is blocked while syncing; this keeps the keyboard out too
+          disabled={isSyncing}
           className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-body-md text-on_surface_variant hover:text-on_surface hover:bg-surface_container_high transition-colors mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <History className="w-4 h-4 flex-shrink-0" />
