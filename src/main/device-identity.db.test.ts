@@ -312,6 +312,35 @@ describe('identifying the device at a path', () => {
     expect(known(db)).toBe(expected);
   });
 
+  // 0.7.3 with a Windows server and root folders of the same name wrote several
+  // tracks to one path: only the last one's size is on the device
+  it.each([
+    ['one of the sizes is the file', [7, 8, 10], 6],
+    ['a record without size next to another size', [null, 10], 4],
+    ['none of the sizes is the file', [7, 8, 9], 0],
+  ])('judges a file once when several records name it: %s', async (_, sizes, expected) => {
+    const { db, id } = await identity();
+    for (const name of ['a.mp3', 'b.mp3']) {
+      sizes.forEach((size, i) => addTrack(db, root, `${name}-${i}`, path.join(root, name), size));
+      writeFileSync(path.join(root, name), 'x'.repeat(10));
+    }
+
+    await firstSync(id);
+
+    expect(known(db)).toBe(expected);
+  });
+
+  it('counts files, not records, against the threshold', async () => {
+    const { db, id } = await identity();
+    for (let i = 0; i < 20; i++) addTrack(db, root, `dup${i}`, path.join(root, 'a.mp3'), 10);
+    writeFileSync(path.join(root, 'a.mp3'), 'x'.repeat(10));
+    legacy(db, 'b.mp3', 10, null);
+
+    await firstSync(id);
+
+    expect(known(db)).toBe(0);
+  });
+
   it('judges by the records with a size before the ones without', async () => {
     const { db, id } = await identity();
     for (let i = 0; i < 60; i++) legacy(db, `old${i}.mp3`, null, 1);

@@ -75,20 +75,29 @@ export function createDeviceIdentity(store: IdentityStore, overrides: Partial<Id
 
   /**
    * State saved before the device had an identity is its own only if the files
-   * are there. Records without a written size (before 0.7.3) count if the file
-   * exists. False when there is saved state and it is not this device's.
+   * are there. A file is judged once: 0.7.3 could record several tracks on one
+   * path, and it matches any of their sizes. Without a written size (before
+   * 0.7.3) it is enough that the file exists. False when there is saved state
+   * and it is not this device's.
    */
   async function adopt(dir: string, uid: string): Promise<boolean> {
     if (store.isKnownDevice(uid)) return true;
     const records = store.getUnclaimedRecords(dir);
     if (!records) return true;
-    const sample = [...records]
-      .sort((a, b) => Number(a.writtenSize === null) - Number(b.writtenSize === null))
+    const files = new Map<string, number[]>();
+    for (const { destinationPath, writtenSize } of records) {
+      const recorded = files.get(destinationPath) ?? [];
+      if (writtenSize !== null) recorded.push(writtenSize);
+      files.set(destinationPath, recorded);
+    }
+    const sample = [...files]
+      .sort(([, a], [, b]) => Number(a.length === 0) - Number(b.length === 0))
       .slice(0, SAMPLE_SIZE);
-    const sizes = await Promise.all(sample.map((r) => io.fileSize(r.destinationPath)));
-    const matching = sample.filter(
-      (r, i) => sizes[i] !== null && (r.writtenSize === null || r.writtenSize === sizes[i]),
-    ).length;
+    const sizes = await Promise.all(sample.map(([file]) => io.fileSize(file)));
+    const matching = sample.filter(([, recorded], i) => {
+      const size = sizes[i];
+      return size !== null && (recorded.length === 0 || recorded.includes(size));
+    }).length;
     if (matching < sample.length * SAMPLE_MATCH) return false;
     store.claimDevice(dir, uid);
     return true;
