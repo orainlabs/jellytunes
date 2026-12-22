@@ -2,9 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-22
+
 ### Added
 
-- **Known devices** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). A list in the sidebar shows every device JellyTunes has synced to, connected or not. Give each one a name, or forget one you no longer use. Forgetting deletes only JellyTunes' record: no file on the device is changed, and the music already there is then treated as yours. Names are kept on the computer, not written to the device.
+- **Known devices** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). A list in the sidebar shows the devices JellyTunes has synced to, connected or not. A device you synced with an earlier version appears after its next sync. Give each one a name, or forget one you no longer use. Forgetting deletes only JellyTunes' record: no file on the device is changed, and the music already there is then treated as yours. Names are kept on the computer, not written to the device.
 - A device that cannot be written to says so when you open it, not one failed track at a time. On Windows a write-protected card may not be detected.
 - **Legacy ID3 tags**, a switch per device for older players that cannot read ID3v2.4 ([#29](https://github.com/orainlabs/jellytunes/pull/29), thanks @russelljennings). MP3 files are written with ID3v2.3. Turning it on or off rewrites the tags of the MP3 files already synced to that device.
 - **Tracks deleted or renamed on the server can be removed from the device** ([#57](https://github.com/orainlabs/jellytunes/issues/57)). The sync preview lists them and Confirm removes them. Only files a sync wrote and nobody changed. If a whole folder is gone from the server, nothing in it is removed unless you tick it.
@@ -22,6 +24,10 @@
 - **Two drives that mount at the same place are now two devices** ([#22](https://github.com/orainlabs/jellytunes/issues/22)). Sync history, settings and the list of files JellyTunes wrote belong to the device, not to its drive letter or path. The same drive under a new letter or path keeps them. The first sync to a device writes a small file, `.jellytunes-device.json`, to the sync folder. Keep it: without it the device is seen as new. A card that was cloned carries the same file and counts as the same device. The database is rebuilt once on update and a copy is left next to it. An older JellyTunes can open the rebuilt database, but it goes by drive letter again.
 - **Each device keeps its own sync settings** ([#70](https://github.com/orainlabs/jellytunes/issues/70)). A detected drive that was never added with "Add folder" forgot MP3 conversion, bitrate, cover art and legacy ID3 tags, or took them from the device you had open before. On a device that was synced but has no saved choice, the settings are read from what was synced to it.
 - A sync that moves a file on the device no longer leaves the old copy behind when the track's tags or cover art setting changed too. This does not cover files renamed on the server.
+
+### Changed
+
+- Links open outside the app only when they are web or mail addresses, and the app window stays on its own page.
 
 ## [0.7.3] — 2026-12-21
 
