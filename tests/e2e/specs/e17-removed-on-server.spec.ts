@@ -20,10 +20,10 @@ import { hashTree, seedUserFiles, userFilePaths } from '../support/user-files';
 const FIXTURES = join(__dirname, '..', 'fixtures');
 const MUSIC = join(FIXTURES, 'music');
 const SOURCE = join(MUSIC, 'Test Artist B', 'Album Gamma');
-const KEPT = join(MUSIC, 'E16 Kept', 'Album');
-const GONE = join(MUSIC, 'E16 Gone', 'Album');
-const AWAY = join(FIXTURES, '.e16-away');
-const PLAYLIST = 'E16 Playlist';
+const KEPT = join(MUSIC, 'E17 Kept', 'Album');
+const GONE = join(MUSIC, 'E17 Gone', 'Album');
+const AWAY = join(FIXTURES, '.e17-away');
+const PLAYLIST = 'E17 Playlist';
 
 const ONE = '01 - Kept One.flac';
 const ONE_RENAMED = '01 - Kept One renamed.flac';
@@ -51,7 +51,7 @@ async function serverTracks(server: ServerConfig): Promise<Map<string, string>> 
     '/Items?IncludeItemTypes=Audio&Recursive=true&Fields=Path',
   );
   return new Map(
-    Items.filter((i) => /[\\/]E16 (Kept|Gone)[\\/]/.test(i.Path)).map((i) => [
+    Items.filter((i) => /[\\/]E17 (Kept|Gone)[\\/]/.test(i.Path)).map((i) => [
       i.Path.split(/[\\/]/).pop()!,
       i.Id,
     ]),
@@ -97,7 +97,7 @@ async function confirm(page: Page): Promise<void> {
   await dismissSyncSuccessModal(page);
 }
 
-test('E16: tracks removed on the server leave the device once confirmed', async ({
+test('E17: tracks removed on the server leave the device once confirmed', async ({
   userDataDir,
   destDir,
   serverConfig,
@@ -134,7 +134,7 @@ test('E16: tracks removed on the server leave the device once confirmed', async 
 
     // On the server: one file renamed and put back in the playlist, one folder gone.
     renameSync(join(KEPT, ONE), join(KEPT, ONE_RENAMED));
-    renameSync(join(MUSIC, 'E16 Gone'), AWAY);
+    renameSync(join(MUSIC, 'E17 Gone'), AWAY);
     const after = await rescan(serverConfig, [ONE_RENAMED, TWO]);
     await api(
       serverConfig,
@@ -187,7 +187,7 @@ test('E16: tracks removed on the server leave the device once confirmed', async 
   } finally {
     await app?.close();
     if (playlistId) await api(serverConfig, `/Items/${playlistId}`, 'DELETE').catch(() => {});
-    for (const dir of [join(MUSIC, 'E16 Kept'), join(MUSIC, 'E16 Gone'), AWAY]) {
+    for (const dir of [join(MUSIC, 'E17 Kept'), join(MUSIC, 'E17 Gone'), AWAY]) {
       rmSync(dir, { recursive: true, force: true });
     }
     await rescan(serverConfig, []);
